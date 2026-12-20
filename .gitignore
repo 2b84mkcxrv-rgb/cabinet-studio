@@ -5,5 +5,7 @@ dist
 .vite
 coverage
 smoke-*.png
+check-*.png
+*.miora
 
 *.tsbuildinfo

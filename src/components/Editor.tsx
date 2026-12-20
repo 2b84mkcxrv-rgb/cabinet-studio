@@ -38,6 +38,11 @@ export function Editor({ onHome }: { onHome: () => void }) {
     <div className="editor">
       <Toolbar onExport={() => setExportOpen(true)} onHome={onHome} />
       <div className={`editor-body ${mobileLibrary ? 'show-library' : ''} ${mobileProperties ? 'show-properties' : ''}`}>
+        <div
+          className={`mobile-scrim ${mobileLibrary || mobileProperties ? 'visible' : ''}`}
+          onClick={() => { setMobileLibrary(false); setMobileProperties(false) }}
+          aria-hidden="true"
+        />
         <LibraryPanel />
         <main className="workspace">
           <div className="view-tabs">
