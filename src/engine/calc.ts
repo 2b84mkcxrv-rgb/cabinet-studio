@@ -11,6 +11,7 @@ import type {
   Vec3,
 } from '../types'
 import { edgeLength, ensureCCW, outwardNormal, outlineBounds, shapeOutline, clamp } from './geometry'
+import { generateStructure } from './structures'
 
 export const RULES: CabinetRule[] = [
   {
@@ -47,6 +48,33 @@ export const RULES: CabinetRule[] = [
     shelfLayout: 'even',
     doorLayout: 'none',
     backInset: 'inside',
+    toeKick: false,
+  },
+  {
+    id: 'catTree',
+    name: '猫爬架结构',
+    description: '无木质柜体板件，由剑麻柱、跳台、猫窝、逗猫球组成，层数与尺寸由结构参数决定',
+    shelfLayout: 'none',
+    doorLayout: 'none',
+    backInset: 'none',
+    toeKick: false,
+  },
+  {
+    id: 'catCastle',
+    name: '猫城堡结构',
+    description: '多塔结构：立柱与平台按塔数生成，跳桥、吊床、爬梯按参数连接各塔',
+    shelfLayout: 'none',
+    doorLayout: 'none',
+    backInset: 'none',
+    toeKick: false,
+  },
+  {
+    id: 'metalFrame',
+    name: '金属支架系统',
+    description: '无木质柜体板件，由通天立柱/壁挂槽轨、托臂、网格层板与挂衣杆组成',
+    shelfLayout: 'none',
+    doorLayout: 'none',
+    backInset: 'none',
     toeKick: false,
   },
   {
@@ -178,19 +206,24 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
   const keepHardware = (h: Hardware): Hardware => {
     const old = oldHardware.get(h.id)
     if (!old) return h
+    // 参数化结构生成的五金随柜体尺寸重算；用户手动添加的五金保留自由拖动的位置
+    const generated = h.id.includes('-gen-')
     return {
       ...h,
       materialId: old.materialId ?? h.materialId,
       visible: old.visible,
       spin: old.spin,
       extended: old.extended,
-      position: old.position,
+      position: generated ? h.position : old.position,
+      size: generated ? h.size : old.size,
+      rotation: generated ? h.rotation : old.rotation,
     }
   }
 
   const panels: Panel[] = []
   const doors: Door[] = []
   const drawers: Drawer[] = []
+  const structural = !!cabinet.structure && cabinet.structure.type !== 'none'
   const isRect = cabinet.shape === 'oneLine' || cabinet.shape === 'slopedTop' ||
     (cabinet.shape === 'custom' && isAxisAlignedRect(cabinet.outline))
 
@@ -373,8 +406,11 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
     }
   }
 
+  // 参数化结构由真实五金组成，不生成木质柜体板件
+  if (structural) panels.length = 0
+
   // 抽屉（矩形柜体）
-  if (isRect && cabinet.drawerCount > 0) {
+  if (!structural && isRect && cabinet.drawerCount > 0) {
     const interiorW = Math.max(100, W - 2 * T - GAP * 2)
     const drawerZoneH = clamp(H * 0.42, 120, 720)
     const eachH = drawerZoneH / cabinet.drawerCount
@@ -417,13 +453,28 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
     }
   }
 
+  const generated = generateStructure(cabinet)
+  // 结构参数改变后，旧的结构五金必须整体替换，不能当作手动五金残留
+  const manualHardware = cabinet.hardware.filter((h) => !h.id.startsWith(`${prefix}-gen-`)).map(keepHardware)
+  const structureHardware = generated.map((h) => {
+    const old = oldHardware.get(h.id)
+    if (!old) return h
+    return {
+      ...h,
+      materialId: old.materialId ?? h.materialId,
+      visible: old.visible,
+      spin: old.spin,
+      extended: old.extended,
+    }
+  })
+
   return {
     ...cabinet,
     outline,
     panels: panels.map(keepPanel),
     doors: doors.map(keepDoor),
     drawers: drawers.map(keepDrawer),
-    hardware: cabinet.hardware.map(keepHardware),
+    hardware: [...manualHardware, ...structureHardware],
   }
 }
 

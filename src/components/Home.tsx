@@ -3,6 +3,7 @@ import {
   Bath, BookOpen, Boxes, CookingPot, Droplets, Footprints, Gem, LayoutPanelTop,
   Pentagon, PenTool, Refrigerator, Shirt, Sparkles, Sun, Tv, TrendingUp, Wine, Box,
   FolderOpen, FilePlus2, Upload, Trash2, Copy, Pencil, ShieldCheck, HardDrive, Languages,
+  Cat, Castle, Grip,
 } from 'lucide-react'
 import { CATALOG } from '../data/catalog'
 import { useStore } from '../store/useStore'
@@ -10,6 +11,7 @@ import { useStore } from '../store/useStore'
 const ICONS: Record<string, React.ComponentType<{ size?: number; strokeWidth?: number }>> = {
   Shirt, Sparkles, CookingPot, Refrigerator, Droplets, Bath, Wine, Footprints,
   Tv, Sun, Boxes, BookOpen, Gem, LayoutPanelTop, TrendingUp, Pentagon, PenTool,
+  Cat, Castle, Grip,
 }
 
 export function Home() {
@@ -56,15 +58,15 @@ export function Home() {
         <div className="hero-copy">
           <div className="eyebrow">本地运行 · 无需注册 · 免费使用</div>
           <h1>把脑海中的柜子<br /><em>变成可以施工的图纸</em></h1>
-          <p>从一字型衣柜到 L 型厨房、弧形展示柜和斜顶异形柜。真实板件结构、2D/3D 实时同步、尺寸自动计算，工程保存在你自己的浏览器里。</p>
+          <p>衣柜、L 型厨房、异形柜，以及猫爬架、猫城堡和通天立柱金属衣柜。真实板件与五金结构、2D/3D 实时同步、尺寸自动计算，工程保存在你自己的浏览器里。</p>
           <div className="hero-actions">
             <button className="btn primary large" onClick={() => newProject()}><FilePlus2 size={18} /> 开始设计</button>
             <button className="btn outline large" onClick={() => fileRef.current?.click()}><FolderOpen size={18} /> 打开工程</button>
           </div>
           <div className="hero-stats">
-            <div><strong>19</strong><span>柜体类型</span></div>
+            <div><strong>{CATALOG.length}</strong><span>柜体类型</span></div>
             <div><strong>11</strong><span>轮廓形状</span></div>
-            <div><strong>20+</strong><span>五金组件</span></div>
+            <div><strong>35+</strong><span>五金组件</span></div>
             <div><strong>100%</strong><span>本地计算</span></div>
           </div>
         </div>

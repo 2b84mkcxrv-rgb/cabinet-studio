@@ -23,6 +23,9 @@ export type CabinetCategory =
   | 'stairCabinet'
   | 'irregular'
   | 'custom'
+  | 'catTree'
+  | 'catCastle'
+  | 'metalWardrobe'
 
 export type CabinetShape =
   | 'oneLine'
@@ -88,6 +91,20 @@ export type HardwareType =
   | 'washbasin'
   | 'faucet'
   | 'socket'
+  | 'wallBracket'
+  | 'floorUpright'
+  | 'slottedUpright'
+  | 'shelfBracket'
+  | 'railBracket'
+  | 'wireShelf'
+  | 'catPost'
+  | 'catPlatform'
+  | 'catHouse'
+  | 'catHammock'
+  | 'catBridge'
+  | 'catScratcher'
+  | 'catToy'
+  | 'catLadder'
 
 export type MaterialType = 'solid' | 'wood' | 'glass' | 'texture'
 
@@ -175,6 +192,12 @@ export interface Hardware {
   trace?: Trace
 }
 
+/** 参数化结构（猫爬架 / 猫城堡 / 金属支架系统），由本地引擎生成真实五金 */
+export interface StructureSpec {
+  type: 'none' | 'catTree' | 'catCastle' | 'metalFrame'
+  params: Record<string, number | string>
+}
+
 export interface CabinetRule {
   id: string
   name: string
@@ -208,6 +231,8 @@ export interface Cabinet {
   drawerCount: number
   ruleId: string
   materialId: string
+  /** 可选的参数化结构；重算时由引擎重新生成对应五金 */
+  structure?: StructureSpec
   panels: Panel[]
   doors: Door[]
   drawers: Drawer[]

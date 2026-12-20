@@ -32,7 +32,7 @@ const HARDWARE_SPECS: Partial<Record<HardwareType, { size: Vec3; pos: (w: number
   flyfish: { size: [450, 350, 450], pos: (w, h, d) => [w / 2, h * 0.4, d / 2], material: 'gray' },
   rotatingShoe: { size: [420, 700, 420], pos: (w, h, d) => [w / 2, h * 0.45, d / 2], material: 'gray' },
   rotatingHanger: { size: [450, 1200, 450], pos: (w, h, d) => [w / 2, h * 0.5, d / 2], material: 'champagne' },
-  hangerRod: { size: [30, 30, 400], pos: (w, h, d) => [w / 2, h * 0.62, d / 2], material: 'champagne' },
+  hangerRod: { size: [400, 25, 25], pos: (w, h, d) => [w / 2, h * 0.62, d / 2], material: 'champagne' },
   ledStrip: { size: [20, 12, 300], pos: (w, h, d) => [w / 2, h - 40, d - 60], material: 'white' },
   hinge: { size: [35, 12, 12], pos: (w, h, d) => [w / 2, h / 2, d - 10], material: 'gray' },
   handle: { size: [160, 18, 22], pos: (w, h, d) => [w / 2, h / 2, d + 30], material: 'champagne' },
@@ -41,6 +41,20 @@ const HARDWARE_SPECS: Partial<Record<HardwareType, { size: Vec3; pos: (w: number
   washbasin: { size: [450, 160, 340], pos: (w, h) => [w / 2, h - 10, 300], material: 'white' },
   faucet: { size: [40, 280, 40], pos: (w, h) => [w / 2, h - 20, 470], material: 'champagne' },
   socket: { size: [80, 80, 12], pos: (w, h, d) => [w / 2, h * 0.4, d - 8], material: 'white' },
+  wallBracket: { size: [60, 70, 360], pos: (w, h, d) => [w / 2, h * 0.5, d - 180], material: 'gray' },
+  floorUpright: { size: [35, 2400, 35], pos: (w, h, d) => [w / 2, h / 2, d - 25], material: 'gray' },
+  slottedUpright: { size: [35, 2400, 20], pos: (w, h, d) => [w / 2, h / 2, d - 18], material: 'gray' },
+  shelfBracket: { size: [50, 45, 90], pos: (w, h, d) => [w / 2, h * 0.5, d - 90], material: 'gray' },
+  railBracket: { size: [55, 90, 80], pos: (w, h, d) => [w / 2, h * 0.62, d - 180], material: 'gray' },
+  wireShelf: { size: [400, 20, 400], pos: (w, h, d) => [w / 2, h * 0.5, d / 2], material: 'gray' },
+  catPost: { size: [90, 600, 90], pos: (w, h, d) => [w / 2, h * 0.4, d / 2], material: 'oak' },
+  catPlatform: { size: [420, 26, 420], pos: (w, h, d) => [w / 2, h * 0.5, d / 2], material: 'lightWood' },
+  catHouse: { size: [380, 360, 380], pos: (w, h, d) => [w / 2, h * 0.75, d / 2], material: 'lightWood' },
+  catHammock: { size: [420, 140, 320], pos: (w, h, d) => [w / 2, h * 0.45, d / 2], material: 'gray' },
+  catBridge: { size: [400, 24, 180], pos: (w, h, d) => [w / 2, h * 0.5, d / 2], material: 'oak' },
+  catScratcher: { size: [240, 420, 28], pos: (w, h, d) => [w / 2, 210, d - 24], material: 'oak' },
+  catToy: { size: [46, 200, 46], pos: (w, h, d) => [w / 2, h * 0.55, d / 2], material: 'green' },
+  catLadder: { size: [220, 800, 60], pos: (w, h, d) => [w / 2, h * 0.35, d - 40], material: 'oak' },
 }
 
 export function createHardware(type: HardwareType, cabinet: Cabinet): Hardware {
@@ -51,6 +65,10 @@ export function createHardware(type: HardwareType, cabinet: Cabinet): Hardware {
     flyfish: '转角飞碟', rotatingShoe: '旋转鞋架', rotatingHanger: '旋转衣架', hangerRod: '衣通',
     ledStrip: '灯带', hinge: '铰链', handle: '拉手', toeKickLine: '踢脚线', sink: '水槽',
     washbasin: '洗手盆', faucet: '龙头', socket: '插座预留位',
+    wallBracket: '墙上固定托臂', floorUpright: '通天钢立柱', slottedUpright: '壁挂槽轨立柱',
+    shelfBracket: '层板托架', railBracket: '挂衣杆支架', wireShelf: '网格层板',
+    catPost: '剑麻爬柱', catPlatform: '猫跳台', catHouse: '猫窝 / 城堡屋', catHammock: '猫吊床',
+    catBridge: '猫跳桥', catScratcher: '猫抓板', catToy: '逗猫球', catLadder: '猫爬梯',
   }[type]
   return {
     id: uid(),
@@ -89,6 +107,7 @@ export function createCabinet(item: CatalogItem, settings: ProjectSettings = DEF
     drawerCount: item.drawerCount,
     ruleId: item.ruleId,
     materialId: item.materialId,
+    structure: item.structure ? { type: item.structure.type, params: { ...item.structure.params } } : undefined,
     panels: [],
     doors: [],
     drawers: [],

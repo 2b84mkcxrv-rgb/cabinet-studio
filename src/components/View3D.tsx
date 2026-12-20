@@ -6,6 +6,7 @@ import type { Cabinet, Door, Drawer, Hardware, Material, Panel } from '../types'
 import { mmToM } from '../engine/geometry'
 import { findMaterial } from '../data/materials'
 import { makeExtrudeGeometry, materialProps } from '../utils/threeMaterials'
+import type { ThreeMaterialProps } from '../utils/threeMaterials'
 import { useStore } from '../store/useStore'
 
 const v3 = (p: [number, number, number]): [number, number, number] => [mmToM(p[0]), mmToM(p[1]), mmToM(p[2])]
@@ -179,11 +180,248 @@ function DrawerMesh({ drawer, panels, materials, wireframe, selected, onSelect, 
   )
 }
 
+const SPECIAL_HARDWARE = new Set<Hardware['type']>([
+  'wallBracket', 'floorUpright', 'slottedUpright', 'shelfBracket', 'railBracket', 'wireShelf',
+  'catPost', 'catPlatform', 'catHouse', 'catHammock', 'catBridge', 'catScratcher', 'catToy', 'catLadder',
+])
+
+/** 猫具与金属支架的专用几何：不是用长方体假装，而是按组件类型生成真实结构 */
+function SpecialHardwareShape({ hardware, mat, selected }: { hardware: Hardware; mat: ThreeMaterialProps; selected: boolean }) {
+  const [w, h, d] = hardware.size
+  const sel = () => selected ? <Edges color="#4da3ff" threshold={15} /> : null
+  const m = (color: string, roughness = 0.8, metalness = 0.1) => ({ color, roughness, metalness, side: THREE.DoubleSide })
+
+  switch (hardware.type) {
+    case 'catPost':
+      return (
+        <group>
+          <mesh castShadow receiveShadow>
+            <cylinderGeometry args={[mmToM(w / 2), mmToM(w / 2), mmToM(h), 14]} />
+            <meshStandardMaterial color="#d9c08a" roughness={1} />
+            {sel()}
+          </mesh>
+          {Array.from({ length: 5 }, (_, i) => (
+            <mesh key={i} position={[0, mmToM(h * (i / 6 - 0.4)), 0]} rotation={[Math.PI / 2, 0, 0]}>
+              <torusGeometry args={[mmToM(w / 2 + 1), mmToM(2), 4, 18]} />
+              <meshStandardMaterial color="#b19361" roughness={1} />
+            </mesh>
+          ))}
+          <mesh position={[0, -mmToM(h / 2) + mmToM(6), 0]} castShadow>
+            <cylinderGeometry args={[mmToM(w / 2 + 18), mmToM(w / 2 + 18), mmToM(12), 16]} />
+            <meshStandardMaterial color="#8a7a5e" roughness={0.9} />
+          </mesh>
+        </group>
+      )
+    case 'catPlatform':
+      return (
+        <group>
+          <mesh castShadow receiveShadow>
+            <boxGeometry args={v3([w, h, d])} />
+            <meshStandardMaterial {...mat} />
+            {sel()}
+          </mesh>
+          <mesh position={[0, mmToM(h / 2 + 5), 0]} castShadow>
+            <boxGeometry args={v3([Math.max(20, w - 16), 10, Math.max(20, d - 16)])} />
+            <meshStandardMaterial {...m('#9b9080', 1)} />
+          </mesh>
+        </group>
+      )
+    case 'catHouse':
+      return (
+        <group>
+          <mesh castShadow receiveShadow>
+            <boxGeometry args={v3([w, h, d])} />
+            <meshStandardMaterial {...mat} />
+            {sel()}
+          </mesh>
+          <mesh position={[0, -mmToM(h * 0.1), mmToM(d / 2 + 2)]}>
+            <circleGeometry args={[mmToM(Math.min(w, d) * 0.3), 24]} />
+            <meshStandardMaterial color="#2b2723" side={THREE.DoubleSide} />
+          </mesh>
+          <mesh position={[0, mmToM(h / 2 + 10), 0]} castShadow>
+            <boxGeometry args={v3([w + 24, 20, d + 24])} />
+            <meshStandardMaterial {...mat} />
+          </mesh>
+        </group>
+      )
+    case 'catHammock':
+      return (
+        <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
+          <cylinderGeometry args={[mmToM(d / 2), mmToM(d / 2), mmToM(w), 18, 1, true, 0, Math.PI]} />
+          <meshStandardMaterial color="#8c8375" roughness={1} side={THREE.DoubleSide} />
+          {sel()}
+        </mesh>
+      )
+    case 'catBridge':
+      return (
+        <group>
+          <mesh castShadow receiveShadow>
+            <boxGeometry args={v3([w, h, d])} />
+            <meshStandardMaterial {...mat} />
+            {sel()}
+          </mesh>
+          {[-1, 1].map((s) => (
+            <mesh key={s} position={[0, mmToM(h / 2 + 55), s * mmToM(d / 2)]}>
+              <boxGeometry args={v3([w, 8, 8])} />
+              <meshStandardMaterial color="#bd9f6c" roughness={0.9} />
+            </mesh>
+          ))}
+          {Array.from({ length: 5 }, (_, i) => (
+            <mesh key={`r${i}`} position={[mmToM(-w / 2 + (w * (i + 1)) / 6), mmToM(h / 2 + 28), 0]}>
+              <boxGeometry args={v3([7, 56, d])} />
+              <meshStandardMaterial color="#cbb08a" roughness={1} />
+            </mesh>
+          ))}
+        </group>
+      )
+    case 'catScratcher':
+      return (
+        <group rotation={[-0.32, 0, 0]}>
+          <mesh castShadow receiveShadow>
+            <boxGeometry args={v3([w, h, d])} />
+            <meshStandardMaterial color="#d9c08a" roughness={1} />
+            {sel()}
+          </mesh>
+          {Array.from({ length: 6 }, (_, i) => (
+            <mesh key={i} position={[0, mmToM(-h / 2 + (h * (i + 1)) / 7), mmToM(d / 2 + 1)]}>
+              <boxGeometry args={v3([w - 12, 5, 3])} />
+              <meshStandardMaterial color="#ad8d5e" roughness={1} />
+            </mesh>
+          ))}
+        </group>
+      )
+    case 'catToy':
+      return (
+        <group>
+          <mesh position={[0, -mmToM(h / 2), 0]}>
+            <cylinderGeometry args={[mmToM(2), mmToM(2), mmToM(h), 6]} />
+            <meshStandardMaterial color="#e8e5dd" />
+            {sel()}
+          </mesh>
+          <mesh position={[0, -mmToM(h), 0]} castShadow>
+            <sphereGeometry args={[mmToM(Math.min(w, d) / 2), 14, 12]} />
+            <meshStandardMaterial color="#d9684f" roughness={0.7} />
+          </mesh>
+        </group>
+      )
+    case 'catLadder': {
+      const rungCount = Math.max(2, Math.round(h / 180))
+      return (
+        <group>
+          {[-1, 1].map((s) => (
+            <mesh key={s} position={[s * mmToM(w / 2), 0, 0]} castShadow>
+              <boxGeometry args={v3([22, h, 24])} />
+              <meshStandardMaterial {...mat} />
+              {s === -1 ? sel() : null}
+            </mesh>
+          ))}
+          {Array.from({ length: rungCount }, (_, i) => (
+            <mesh key={i} position={[0, mmToM(-h / 2 + (h * (i + 1)) / (rungCount + 1)), 0]}>
+              <boxGeometry args={v3([w, 20, 28])} />
+              <meshStandardMaterial color="#c9a878" roughness={0.85} />
+            </mesh>
+          ))}
+        </group>
+      )
+    }
+    case 'wallBracket':
+    case 'shelfBracket':
+      return (
+        <group>
+          <mesh position={[0, mmToM(-h / 2), mmToM(-d / 2)]} castShadow>
+            <boxGeometry args={v3([w, h, 12])} />
+            <meshStandardMaterial {...mat} />
+            {sel()}
+          </mesh>
+          <mesh position={[0, mmToM(-h / 2 + 6), 0]} castShadow>
+            <boxGeometry args={v3([w, 12, d])} />
+            <meshStandardMaterial {...mat} />
+          </mesh>
+          <mesh position={[0, mmToM(-h / 2 + h * 0.3), mmToM(-d * 0.28)]} rotation={[-Math.PI / 4, 0, 0]}>
+            <boxGeometry args={v3([Math.max(12, w * 0.5), 10, Math.min(h, d) * 0.75])} />
+            <meshStandardMaterial {...mat} />
+          </mesh>
+        </group>
+      )
+    case 'floorUpright':
+    case 'slottedUpright': {
+      const slots = Math.min(24, Math.max(2, Math.round(h / 110)))
+      return (
+        <group>
+          <mesh castShadow receiveShadow>
+            <boxGeometry args={v3([w, h, d])} />
+            <meshStandardMaterial {...mat} metalness={Math.max(0.5, mat.metalness)} />
+            {sel()}
+          </mesh>
+          {Array.from({ length: slots }, (_, i) => (
+            <mesh key={i} position={[0, mmToM(-h / 2 + (h * (i + 1)) / (slots + 1)), mmToM(d / 2 + 0.6)]}>
+              <boxGeometry args={v3([Math.max(4, w * 0.5), 9, 2])} />
+              <meshStandardMaterial color="#3a4046" roughness={0.9} />
+            </mesh>
+          ))}
+        </group>
+      )
+    }
+    case 'railBracket':
+      return (
+        <group>
+          <mesh position={[0, -mmToM(h / 2), 0]} castShadow>
+            <boxGeometry args={v3([w, 12, d])} />
+            <meshStandardMaterial {...mat} />
+            {sel()}
+          </mesh>
+          <mesh position={[0, 0, mmToM(-d / 2 + 8)]} castShadow>
+            <boxGeometry args={v3([w, h, 14])} />
+            <meshStandardMaterial {...mat} />
+          </mesh>
+          <mesh position={[0, mmToM(h / 2 - 8), mmToM(d / 2 - 22)]}>
+            <boxGeometry args={v3([w, 16, 34])} />
+            <meshStandardMaterial {...m('#c6b08c', 0.35, 0.7)} />
+          </mesh>
+        </group>
+      )
+    case 'wireShelf': {
+      const across = Math.max(2, Math.round(d / 110))
+      const along = Math.max(2, Math.round(w / 110))
+      return (
+        <group>
+          {Array.from({ length: across + 1 }, (_, i) => (
+            <mesh key={`a${i}`} position={[0, 0, mmToM(-d / 2 + (d * i) / across)]}>
+              <boxGeometry args={v3([w, 8, 6])} />
+              <meshStandardMaterial {...mat} metalness={Math.max(0.5, mat.metalness)} />
+            </mesh>
+          ))}
+          {Array.from({ length: along + 1 }, (_, i) => (
+            <mesh key={`b${i}`} position={[mmToM(-w / 2 + (w * i) / along), mmToM(2), 0]}>
+              <boxGeometry args={v3([6, 8, d])} />
+              <meshStandardMaterial {...mat} metalness={Math.max(0.5, mat.metalness)} />
+            </mesh>
+          ))}
+          {[-1, 1].map((s) => (
+            <mesh key={`f${s}`} position={[0, mmToM(-h / 2), s * mmToM(d / 2)]}>
+              <boxGeometry args={v3([w, h, 8])} />
+              <meshStandardMaterial {...mat} />
+            </mesh>
+          ))}
+          <mesh>
+            <boxGeometry args={v3([w, h, d])} />
+            <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            {sel()}
+          </mesh>
+        </group>
+      )
+    }
+    default:
+      return null
+  }
+}
+
 function HardwareMesh({ hardware, materials, wireframe, selected, onSelect, startDrag, cabinet }: PartProps & { hardware: Hardware; materials: Material[] }) {
   const ref = useRef<THREE.Group>(null)
   const spin = useRef(0)
   const isRotating = ['carousel', 'flyfish', 'rotatingShoe', 'rotatingHanger'].includes(hardware.type)
   const isRod = ['hangerRod', 'faucet'].includes(hardware.type)
+  const rodAlongX = hardware.type === 'hangerRod' && hardware.size[0] > hardware.size[2]
   useFrame((_, delta) => {
     if (!ref.current) return
     spin.current = THREE.MathUtils.damp(spin.current, THREE.MathUtils.degToRad(hardware.spin), 4, delta)
@@ -206,11 +444,22 @@ function HardwareMesh({ hardware, materials, wireframe, selected, onSelect, star
         startDrag({ target: 'hardware', cabinetId: cabinet.id, partId: hardware.id, original: hardware.position, originalRotation: hardware.rotation[1] }, e as unknown as { clientX: number; clientY: number })
       }}
     >
-      <mesh castShadow>
-        {isRod ? <cylinderGeometry args={[mmToM(Math.min(hardware.size[0], hardware.size[2]) / 2), mmToM(Math.min(hardware.size[0], hardware.size[2]) / 2), mmToM(hardware.size[1]), 12]} /> : <boxGeometry args={v3(hardware.size)} />}
-        <meshStandardMaterial {...mat} emissive={emissive ? '#fff4cf' : '#000000'} emissiveIntensity={emissive ? 1.6 : 0} />
-        {selected && <Edges color="#4da3ff" threshold={15} />}
-      </mesh>
+      {SPECIAL_HARDWARE.has(hardware.type) ? (
+        <SpecialHardwareShape hardware={hardware} mat={mat} selected={selected} />
+      ) : (
+        <mesh castShadow rotation={rodAlongX ? [0, 0, Math.PI / 2] : [0, 0, 0]}>
+          {isRod ? (
+            <cylinderGeometry args={[
+              mmToM(Math.min(...hardware.size) / 2),
+              mmToM(Math.min(...hardware.size) / 2),
+              mmToM(rodAlongX ? hardware.size[0] : hardware.size[1]),
+              12,
+            ]} />
+          ) : <boxGeometry args={v3(hardware.size)} />}
+          <meshStandardMaterial {...mat} emissive={emissive ? '#fff4cf' : '#000000'} emissiveIntensity={emissive ? 1.6 : 0} />
+          {selected && <Edges color="#4da3ff" threshold={15} />}
+        </mesh>
+      )}
     </group>
   )
 }

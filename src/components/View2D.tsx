@@ -127,6 +127,23 @@ export function View2D({ view }: Props) {
               <text x={rx + w / 2} y={ry + 14} textAnchor="middle" fontSize="10" fill="#33506e">门{i + 1}</text>
             </g>
           })
+          const hwRects = c.hardware.map((h) => {
+            const sxp = view === 'side' ? c.position[2] : c.position[0]
+            const syp = view === 'top' ? c.position[2] : c.position[1]
+            const rw = view === 'side' ? h.size[2] : h.size[0]
+            const rh = view === 'top' ? h.size[2] : h.size[1]
+            const x = view === 'side' ? h.position[2] - rw / 2 : h.position[0] - rw / 2
+            const y = view === 'top' ? h.position[2] - rh / 2 : c.height - (h.position[1] + h.size[1] / 2)
+            const [rx, ry] = toSvg(sxp + x, syp + y)
+            const isSel = selection?.id === h.id
+            return (
+              <g key={h.id} onClick={(e) => { e.stopPropagation(); selectCabinet(c.id); selectPart({ kind: 'hardware', id: h.id }) }} className="svg-part">
+                <rect x={rx} y={ry} width={Math.max(6, rw)} height={Math.max(6, rh)} fill="none"
+                  stroke={isSel ? '#d9534f' : '#5b6b7b'} strokeWidth={isSel ? 2.2 : 1} strokeDasharray="5 3" opacity={h.visible ? 0.9 : 0.3} />
+                {view === 'structure' && rw > 70 && <text x={rx + 4} y={ry + 13} fontSize="10" fill="#3f5b74">{h.name}</text>}
+              </g>
+            )
+          })
           return (
             <g key={c.id} onClick={() => selectCabinet(c.id)}>
               {c.panels.filter((p) => view !== 'top' || p.extrudeAxis === 'y' || p.kind === 'bottom' || p.kind === 'top').map((p, i) => drawPart(p, p.id + i))}
@@ -143,6 +160,7 @@ export function View2D({ view }: Props) {
                 </g>
               )}
               {view !== 'top' && view !== 'outline' && doorRects}
+              {view !== 'outline' && hwRects}
               {isSelected && settings?.dimensionsVisible !== false && view === 'front' && (
                 <g>
                   <Dim x1={ox} y1={oy + c.height + 22} x2={ox + c.width} y2={oy + c.height + 22} label={`${c.width} mm`} />

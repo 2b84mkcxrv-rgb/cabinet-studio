@@ -1,10 +1,10 @@
 import { useRef, useState } from 'react'
-import { Box, Layers, DoorOpen, PanelTop, Wrench, Palette, Plus, Upload } from 'lucide-react'
+import { Box, Layers, DoorOpen, PanelTop, Wrench, Palette, Plus, Upload, Cat, Castle, Grip, Minus } from 'lucide-react'
 import { uid } from '../data/factory'
-import { CATALOG, DOOR_TYPES, DRAWER_TYPES, HARDWARE_CATALOG, SHAPES } from '../data/catalog'
+import { CATALOG, CAT_HARDWARE, DOOR_TYPES, DRAWER_TYPES, HARDWARE_CATALOG, METAL_HARDWARE, SHAPES } from '../data/catalog'
 import { useStore } from '../store/useStore'
 
-type Tab = 'cab' | 'shape' | 'panel' | 'door' | 'drawer' | 'hardware' | 'material'
+type Tab = 'cab' | 'shape' | 'panel' | 'door' | 'drawer' | 'hardware' | 'metal' | 'cat' | 'material'
 
 const TABS: Array<{ id: Tab; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: 'cab', name: '柜体', icon: Box },
@@ -13,8 +13,25 @@ const TABS: Array<{ id: Tab; name: string; icon: React.ComponentType<{ size?: nu
   { id: 'door', name: '门板', icon: DoorOpen },
   { id: 'drawer', name: '抽屉', icon: PanelTop },
   { id: 'hardware', name: '五金', icon: Wrench },
+  { id: 'metal', name: '金属架', icon: Grip },
+  { id: 'cat', name: '猫具', icon: Cat },
   { id: 'material', name: '材质', icon: Palette },
 ]
+
+function Stepper({ label, value, min, max, step = 1, onChange }: {
+  label: string; value: number; min: number; max: number; step?: number; onChange: (v: number) => void
+}) {
+  const dec = () => onChange(Math.max(min, Math.round((value - step) * 100) / 100))
+  const inc = () => onChange(Math.min(max, Math.round((value + step) * 100) / 100))
+  return (
+    <div className="stepper">
+      <span>{label}</span>
+      <button onClick={dec} disabled={value <= min} title="减少"><Minus size={13} /></button>
+      <strong>{value}</strong>
+      <button onClick={inc} disabled={value >= max} title="增加"><Plus size={13} /></button>
+    </div>
+  )
+}
 
 export function LibraryPanel() {
   const [tab, setTab] = useState<Tab>('cab')
@@ -38,6 +55,24 @@ export function LibraryPanel() {
     reader.readAsDataURL(file)
   }
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
+  const structureType = cabinet?.structure?.type ?? 'none'
+  const structParams = cabinet?.structure?.params ?? {}
+
+  const setStructParam = (key: string, value: number | string) => {
+    if (!cabinet) return
+    updateCabinet(cabinet.id, { structure: { type: structureType, params: { ...structParams, [key]: value } } })
+  }
+  const applyStructure = (type: 'catTree' | 'catCastle' | 'metalFrame') => {
+    if (!cabinet) return
+    const source = CATALOG.find((c) => c.structure?.type === type)
+    updateCabinet(cabinet.id, { structure: { type, params: { ...(source?.structure?.params ?? {}) } } })
+    useStore.getState().showToast('结构已生成，尺寸随参数自动重算')
+    setTimeout(() => useStore.getState().showToast(null), 2000)
+  }
+  const addPreset = (category: 'catTree' | 'catCastle' | 'metalWardrobe') => {
+    const item = CATALOG.find((c) => c.category === category)
+    if (item) addCabinet(item)
+  }
 
   const setMaterial = (materialId: string) => {
     if (!cabinet) return
@@ -133,7 +168,7 @@ export function LibraryPanel() {
         {tab === 'hardware' && (
           <div className="lib-list">
             <div className="lib-hint">点击添加五金组件</div>
-            {['抽拉组件', '旋转五金', '其他'].map((group) => (
+            {['抽拉组件', '旋转五金', '金属支架', '猫具组件', '其他'].map((group) => (
               <div key={group} className="lib-group">
                 <div className="lib-group-title">{group}</div>
                 {HARDWARE_CATALOG.filter((h) => h.group === group).map((h) => (
@@ -145,6 +180,104 @@ export function LibraryPanel() {
                 ))}
               </div>
             ))}
+          </div>
+        )}
+        {tab === 'cat' && (
+          <div className="lib-list">
+            <div className="lib-hint">一键生成参数化猫爬架 / 猫城堡，也可单独添加组件</div>
+            <button className="lib-item" onClick={() => addPreset('catTree')}>
+              <span className="lib-item-icon"><Cat size={17} /></span>
+              <span className="lib-item-main"><strong>新建猫爬架</strong><small>剑麻柱 + 跳台 + 猫窝 + 逗猫球</small></span>
+              <Plus size={14} className="lib-add" />
+            </button>
+            <button className="lib-item" onClick={() => addPreset('catCastle')}>
+              <span className="lib-item-icon"><Castle size={17} /></span>
+              <span className="lib-item-main"><strong>新建猫城堡</strong><small>多塔 + 跳桥 + 吊床 + 爬梯</small></span>
+              <Plus size={14} className="lib-add" />
+            </button>
+            {!cabinet && <div className="lib-hint">选中柜体后可修改结构参数</div>}
+            {cabinet && (
+              <div className="lib-group">
+                <div className="lib-group-title">结构参数 · {structureType === 'catTree' ? '猫爬架' : structureType === 'catCastle' ? '猫城堡' : '当前柜体'}</div>
+                <div className="button-row compact">
+                  <button className="btn ghost small" onClick={() => applyStructure('catTree')}>生成猫爬架</button>
+                  <button className="btn ghost small" onClick={() => applyStructure('catCastle')}>生成猫城堡</button>
+                </div>
+                {structureType === 'catTree' && (
+                  <>
+                    <Stepper label="跳台层数" value={Number(structParams.levels ?? 3)} min={1} max={8} onChange={(v) => setStructParam('levels', v)} />
+                    <Stepper label="柱径 mm" value={Number(structParams.postSize ?? 90)} min={40} max={200} step={10} onChange={(v) => setStructParam('postSize', v)} />
+                    <Stepper label="跳台 mm" value={Number(structParams.platformSize ?? 420)} min={200} max={900} step={20} onChange={(v) => setStructParam('platformSize', v)} />
+                    <Stepper label="猫窝数量" value={Number(structParams.house ?? 1)} min={0} max={3} onChange={(v) => setStructParam('house', v)} />
+                    <Stepper label="逗猫球" value={Number(structParams.toys ?? 2)} min={0} max={6} onChange={(v) => setStructParam('toys', v)} />
+                    <Stepper label="吊床" value={Number(structParams.hammock ?? 0)} min={0} max={1} onChange={(v) => setStructParam('hammock', v)} />
+                  </>
+                )}
+                {structureType === 'catCastle' && (
+                  <>
+                    <Stepper label="塔数量" value={Number(structParams.towers ?? 3)} min={2} max={6} onChange={(v) => setStructParam('towers', v)} />
+                    <Stepper label="每塔层数" value={Number(structParams.levels ?? 3)} min={1} max={8} onChange={(v) => setStructParam('levels', v)} />
+                    <Stepper label="城堡屋" value={Number(structParams.house ?? 2)} min={0} max={6} onChange={(v) => setStructParam('house', v)} />
+                    <Stepper label="跳桥" value={Number(structParams.bridges ?? 1)} min={0} max={5} onChange={(v) => setStructParam('bridges', v)} />
+                    <Stepper label="吊床" value={Number(structParams.hammock ?? 1)} min={0} max={1} onChange={(v) => setStructParam('hammock', v)} />
+                    <Stepper label="平台 mm" value={Number(structParams.platformSize ?? 380)} min={200} max={800} step={20} onChange={(v) => setStructParam('platformSize', v)} />
+                  </>
+                )}
+              </div>
+            )}
+            <div className="lib-group">
+              <div className="lib-group-title">单独添加猫具组件</div>
+              {CAT_HARDWARE.map((h) => (
+                <button key={h.type} className="lib-item" disabled={!cabinet} onClick={() => cabinet && addHardware(cabinet.id, h.type)}>
+                  <span className="lib-item-icon"><Cat size={15} /></span>
+                  <span className="lib-item-main"><strong>{h.name}</strong><small>可拖动 / 调整尺寸</small></span>
+                  <Plus size={14} className="lib-add" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        {tab === 'metal' && (
+          <div className="lib-list">
+            <div className="lib-hint">参考通天立柱与壁挂支架衣柜：在任意柜体中生成金属结构</div>
+            <button className="lib-item" onClick={() => addPreset('metalWardrobe')}>
+              <span className="lib-item-icon"><Grip size={17} /></span>
+              <span className="lib-item-main"><strong>新建金属支架衣柜</strong><small>通天立柱 + 壁挂托臂 + 网格层板</small></span>
+              <Plus size={14} className="lib-add" />
+            </button>
+            {!cabinet && <div className="lib-hint">选中柜体后可生成或调整金属框架</div>}
+            {cabinet && (
+              <div className="lib-group">
+                <div className="lib-group-title">金属框架 · {structureType === 'metalFrame' ? '已启用' : '未启用'}</div>
+                <button className="btn outline small full" onClick={() => applyStructure('metalFrame')}>在当前柜体生成框架</button>
+                {structureType === 'metalFrame' && (
+                  <>
+                    <div className="lib-hint">安装方式</div>
+                    <div className="mount-row">
+                      {[['wall', '壁挂'], ['ceiling', '通天'], ['both', '混合']].map(([v, label]) => (
+                        <button key={v} className={String(structParams.mount ?? 'both') === v ? 'active' : ''}
+                          onClick={() => setStructParam('mount', v)}>{label}</button>
+                      ))}
+                    </div>
+                    <Stepper label="立柱数量" value={Number(structParams.uprights ?? 4)} min={2} max={10} onChange={(v) => setStructParam('uprights', v)} />
+                    <Stepper label="层板层数" value={Number(structParams.levels ?? 4)} min={1} max={10} onChange={(v) => setStructParam('levels', v)} />
+                    <Stepper label="立柱 mm" value={Number(structParams.postSize ?? 35)} min={20} max={80} step={5} onChange={(v) => setStructParam('postSize', v)} />
+                    <Stepper label="层板深 mm" value={Number(structParams.shelfDepth ?? 450)} min={200} max={900} step={10} onChange={(v) => setStructParam('shelfDepth', v)} />
+                    <Stepper label="挂衣杆" value={Number(structParams.hanger ?? 1)} min={0} max={1} onChange={(v) => setStructParam('hanger', v)} />
+                  </>
+                )}
+              </div>
+            )}
+            <div className="lib-group">
+              <div className="lib-group-title">单独添加金属支架</div>
+              {METAL_HARDWARE.map((h) => (
+                <button key={h.type} className="lib-item" disabled={!cabinet} onClick={() => cabinet && addHardware(cabinet.id, h.type)}>
+                  <span className="lib-item-icon"><Grip size={15} /></span>
+                  <span className="lib-item-main"><strong>{h.name}</strong><small>可拖动 / 调整尺寸</small></span>
+                  <Plus size={14} className="lib-add" />
+                </button>
+              ))}
+            </div>
           </div>
         )}
         {tab === 'material' && (

@@ -6,6 +6,12 @@ import { addVertex, removeVertex } from '../engine/geometry'
 import { useStore } from '../store/useStore'
 import type { Cabinet, Door, Drawer, Hardware, Panel } from '../types'
 
+const STRUCT_PARAM_LABELS: Record<string, string> = {
+  levels: '层数', postSize: '柱径', platformSize: '跳台尺寸', house: '猫窝 / 城堡屋',
+  toys: '逗猫球', hammock: '吊床', towers: '塔数量', bridges: '跳桥',
+  uprights: '立柱数量', shelfDepth: '层板深度', hanger: '挂衣杆',
+}
+
 function NumberField({ label, value, onChange, step = 1, min, max, suffix = 'mm' }: {
   label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; suffix?: string
 }) {
@@ -56,6 +62,10 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   const hardware = selection?.kind === 'hardware' ? cabinet.hardware.find((p) => p.id === selection.id) : undefined
 
   const setParam = (key: string, value: number) => updateCabinet(cabinet.id, { shapeParams: { ...cabinet.shapeParams, [key]: value } })
+  const setStructParam = (key: string, value: number | string) => {
+    if (!cabinet.structure) return
+    updateCabinet(cabinet.id, { structure: { type: cabinet.structure.type, params: { ...cabinet.structure.params, [key]: value } } })
+  }
 
   return (
     <aside className="properties">
@@ -111,6 +121,27 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
             </>
           )}
         </Section>
+
+        {cabinet.structure && cabinet.structure.type !== 'none' && (
+          <Section title="结构参数">
+            <div className="field-note">修改参数后，全部组件五金自动重新计算尺寸与位置</div>
+            {cabinet.structure.type === 'metalFrame' && (
+              <label className="field"><span>安装方式</span>
+                <select value={String(cabinet.structure.params.mount ?? 'both')} onChange={(e) => setStructParam('mount', e.target.value)}>
+                  <option value="wall">壁挂槽轨</option><option value="ceiling">通天钢立柱</option><option value="both">混合安装</option>
+                </select>
+              </label>
+            )}
+            <div className="field-grid">
+              {Object.entries(cabinet.structure.params).filter(([, v]) => typeof v === 'number').map(([key, value]) => (
+                <NumberField key={key} label={STRUCT_PARAM_LABELS[key] ?? key} value={Number(value)} min={0} step={1}
+                  onChange={(v) => setStructParam(key, v)} />
+              ))}
+            </div>
+            <div className="field-note">当前结构共生成 {cabinet.hardware.filter((h) => h.id.includes('-gen-')).length} 个组件</div>
+            <button className="btn danger small full" onClick={() => updateCabinet(cabinet.id, { structure: { type: 'none', params: {} } })}>移除结构</button>
+          </Section>
+        )}
 
         <Section title="位置与旋转" defaultOpen={false}>
           <div className="field-grid">

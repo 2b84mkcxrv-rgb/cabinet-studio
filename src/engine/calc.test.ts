@@ -161,6 +161,97 @@ describe('柜体计算引擎', () => {
   })
 })
 
+describe('参数化结构：猫爬架 / 猫城堡 / 金属支架', () => {
+  const byCategory = (c: string) => createCabinet(CATALOG.find((x) => x.category === c)!)
+
+  it('猫爬架按层数生成剑麻柱、跳台、猫窝与抓板', () => {
+    const c = byCategory('catTree')
+    const types = c.hardware.map((h) => h.type)
+    expect(types.filter((t) => t === 'catPost').length).toBe(3)
+    expect(types.filter((t) => t === 'catPlatform').length).toBe(4)
+    expect(types).toContain('catHouse')
+    expect(types).toContain('catScratcher')
+    expect(types).toContain('catToy')
+    expect(c.panels.length).toBe(0)
+    expect(c.hardware.every((h) => h.trace?.expression)).toBe(true)
+  })
+
+  it('猫爬架层数与平台尺寸改变后五金真实重算', () => {
+    const c = byCategory('catTree')
+    const changed = calculateCabinet({
+      ...c,
+      structure: { type: 'catTree', params: { ...c.structure!.params, levels: 5, platformSize: 500 } },
+    })
+    expect(changed.hardware.filter((h) => h.type === 'catPost').length).toBe(5)
+    expect(changed.hardware.find((h) => h.type === 'catPost')!.size[1]).toBeLessThan(c.hardware.find((h) => h.type === 'catPost')!.size[1])
+    expect(changed.hardware.find((h) => h.type === 'catPlatform')!.size[0]).toBe(500)
+    const changedIds = new Set(changed.hardware.map((h) => h.id))
+    expect(c.hardware.every((h) => changedIds.has(h.id))).toBe(true)
+  })
+
+  it('猫城堡按塔数生成跳桥、吊床、爬梯与城堡屋', () => {
+    const c = byCategory('catCastle')
+    const types = c.hardware.map((h) => h.type)
+    expect(types.filter((t) => t === 'catPost').length).toBe(9)
+    expect(types.filter((t) => t === 'catHouse').length).toBe(2)
+    expect(types).toContain('catBridge')
+    expect(types).toContain('catHammock')
+    expect(types).toContain('catLadder')
+    const twoTowers = calculateCabinet({
+      ...c, structure: { type: 'catCastle', params: { ...c.structure!.params, towers: 2, bridges: 1 } },
+    })
+    expect(twoTowers.hardware.filter((h) => h.type === 'catPost').length).toBe(6)
+  })
+
+  it('金属支架衣柜生成通天立柱、壁挂托臂、网格层板与挂衣杆', () => {
+    const c = byCategory('metalWardrobe')
+    const types = c.hardware.map((h) => h.type)
+    expect(types.filter((t) => t === 'floorUpright').length).toBe(2)
+    expect(types.filter((t) => t === 'slottedUpright').length).toBe(2)
+    expect(types.filter((t) => t === 'wallBracket').length).toBe(16)
+    expect(types.filter((t) => t === 'wireShelf').length).toBe(4)
+    expect(types).toContain('hangerRod')
+    expect(types).toContain('railBracket')
+    expect(c.panels.length).toBe(0)
+    expect(c.hardware.find((h) => h.type === 'wireShelf')!.size[0]).toBe(c.width - 35 * 1.6)
+  })
+
+  it('安装方式切换会改变立柱类型', () => {
+    const c = byCategory('metalWardrobe')
+    const wall = calculateCabinet({ ...c, structure: { type: 'metalFrame', params: { ...c.structure!.params, mount: 'wall' } } })
+    const ceiling = calculateCabinet({ ...c, structure: { type: 'metalFrame', params: { ...c.structure!.params, mount: 'ceiling' } } })
+    expect(wall.hardware.filter((h) => h.type === 'slottedUpright').length).toBe(4)
+    expect(ceiling.hardware.filter((h) => h.type === 'floorUpright').length).toBe(4)
+  })
+
+  it('结构五金随柜体尺寸变化同步更新，手动五金位置不被覆盖', () => {
+    const c = byCategory('metalWardrobe')
+    const manualId = 'manual-bracket'
+    c.hardware.push({
+      id: manualId, type: 'wallBracket', name: '手动托臂', size: [60, 70, 300],
+      position: [123, 456, 789], rotation: [0, 0.4, 0], materialId: 'gray',
+      visible: true, spin: 0, extended: 0,
+    })
+    const wider = calculateCabinet({ ...c, width: 3000 })
+    expect(wider.hardware.find((h) => h.type === 'wireShelf')!.size[0]).toBe(3000 - 35 * 1.6)
+    const manual = wider.hardware.find((h) => h.id === manualId)!
+    expect(manual.position).toEqual([123, 456, 789])
+    expect(manual.rotation[1]).toBe(0.4)
+  })
+
+  it('结构五金进入五金清单并可 JSON 往返', () => {
+    const c = byCategory('catTree')
+    const restored = calculateCabinet(JSON.parse(JSON.stringify(c)) as Cabinet)
+    expect(restored.hardware.length).toBe(c.hardware.length)
+    const project = createProject('猫具测试')
+    project.cabinets = [c]
+    const list = hardwareList(project.cabinets)
+    expect(list.some((r) => String(r.type) === 'catPost')).toBe(true)
+    expect(list.some((r) => String(r.type) === 'catHouse')).toBe(true)
+    expect(panelCutList(project.cabinets).length).toBe(0)
+  })
+})
+
 describe('轮廓几何系统', () => {
   it('形状生成正确顶点数', () => {
     expect(rectOutline(1000, 600).length).toBe(4)

@@ -186,7 +186,7 @@ a { color: inherit; }
   font-size: 12px; font-weight: 700; letter-spacing: .5px; color: var(--text-dim);
   border-bottom: 1px solid var(--line);
 }
-.library-tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; padding: 8px; border-bottom: 1px solid var(--line); }
+.library-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 8px; border-bottom: 1px solid var(--line); }
 .library-tabs button {
   display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 8px 2px;
   background: transparent; border: 0; border-radius: 7px; color: var(--text-dim); font-size: 10px;
@@ -208,6 +208,26 @@ a { color: inherit; }
 .lib-item-main small { font-size: 10px; color: var(--text-dim); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-add { color: var(--accent); flex: none; }
 .lib-group-title { font-size: 10px; color: var(--accent); font-weight: 700; padding: 10px 4px 5px; }
+.stepper {
+  display: flex; align-items: center; gap: 6px; padding: 6px 8px; margin-bottom: 4px;
+  background: var(--panel-2); border-radius: 7px; font-size: 11px;
+}
+.stepper > span { flex: 1; color: var(--text-dim); }
+.stepper strong { min-width: 34px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.stepper button {
+  width: 22px; height: 22px; display: grid; place-items: center; border: 1px solid var(--line);
+  border-radius: 5px; background: var(--panel-3); color: var(--text); cursor: pointer;
+}
+.stepper button:hover:not(:disabled) { border-color: var(--accent); color: #7ab4ff; }
+.stepper button:disabled { opacity: .35; cursor: default; }
+.mount-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 2px 0 8px; }
+.mount-row button {
+  padding: 6px 2px; font-size: 11px; border: 1px solid var(--line); border-radius: 6px;
+  background: var(--panel-2); color: var(--text-dim); cursor: pointer;
+}
+.mount-row button.active { border-color: var(--accent); color: #7ab4ff; background: var(--accent-soft); }
+.button-row.compact { gap: 4px; }
+.button-row.compact .btn { flex: 1; padding: 0 4px; }
 .swatch { width: 26px; height: 26px; border-radius: 6px; border: 1px solid rgba(255,255,255,.2); flex: none; }
 
 .workspace { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--bg); }

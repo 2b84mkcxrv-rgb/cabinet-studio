@@ -1,4 +1,4 @@
-import type { CabinetCategory, CabinetShape, HardwareType } from '../types'
+import type { CabinetCategory, CabinetShape, HardwareType, StructureSpec } from '../types'
 
 export interface CatalogItem {
   category: CabinetCategory
@@ -15,6 +15,7 @@ export interface CatalogItem {
   drawerCount: number
   hardware: HardwareType[]
   materialId: string
+  structure?: StructureSpec
 }
 
 export const CATALOG: CatalogItem[] = [
@@ -37,6 +38,24 @@ export const CATALOG: CatalogItem[] = [
   { category: 'stairCabinet', name: '楼梯柜', subtitle: '斜顶 / 异形', icon: 'TrendingUp', width: 900, height: 2200, depth: 500, shape: 'slopedTop', ruleId: 'standard', shelfCount: 3, dividerCount: 0, drawerCount: 1, hardware: [], materialId: 'oak' },
   { category: 'irregular', name: '异形柜', subtitle: '多边形 / 自定义轮廓', icon: 'Pentagon', width: 1400, height: 2200, depth: 550, shape: 'irregular', ruleId: 'standard', shelfCount: 3, dividerCount: 0, drawerCount: 0, hardware: [], materialId: 'gray' },
   { category: 'custom', name: '自定义柜体', subtitle: '从零开始设计', icon: 'PenTool', width: 1000, height: 2000, depth: 500, shape: 'oneLine', ruleId: 'custom', shelfCount: 3, dividerCount: 0, drawerCount: 1, hardware: [], materialId: 'white' },
+  {
+    category: 'catTree', name: '猫爬架', subtitle: '剑麻柱 / 跳台 / 猫窝 / 逗猫球', icon: 'Cat',
+    width: 900, height: 2200, depth: 700, shape: 'oneLine', ruleId: 'catTree',
+    shelfCount: 0, dividerCount: 0, drawerCount: 0, hardware: [], materialId: 'lightWood',
+    structure: { type: 'catTree', params: { levels: 3, postSize: 90, platformSize: 420, house: 1, toys: 2, hammock: 0 } },
+  },
+  {
+    category: 'catCastle', name: '猫城堡', subtitle: '多塔 / 跳桥 / 爬梯 / 吊床', icon: 'Castle',
+    width: 1800, height: 2400, depth: 800, shape: 'oneLine', ruleId: 'catCastle',
+    shelfCount: 0, dividerCount: 0, drawerCount: 0, hardware: [], materialId: 'oak',
+    structure: { type: 'catCastle', params: { towers: 3, levels: 3, house: 2, postSize: 80, platformSize: 380, bridges: 1, hammock: 1 } },
+  },
+  {
+    category: 'metalWardrobe', name: '金属支架衣柜', subtitle: '通天立柱 / 壁挂托臂 / 网格层板', icon: 'Grip',
+    width: 1800, height: 2600, depth: 600, shape: 'oneLine', ruleId: 'metalFrame',
+    shelfCount: 0, dividerCount: 0, drawerCount: 0, hardware: [], materialId: 'gray',
+    structure: { type: 'metalFrame', params: { mount: 'both', uprights: 4, levels: 4, postSize: 35, shelfDepth: 450, hanger: 1 } },
+  },
 ]
 
 export const SHAPES: Array<{ id: CabinetShape; name: string; desc: string }> = [
@@ -74,7 +93,24 @@ export const HARDWARE_CATALOG: Array<{ type: HardwareType; name: string; group: 
   { type: 'washbasin', name: '洗手盆', group: '其他' },
   { type: 'faucet', name: '龙头', group: '其他' },
   { type: 'socket', name: '插座预留位', group: '其他' },
+  { type: 'wallBracket', name: '墙上固定托臂', group: '金属支架' },
+  { type: 'floorUpright', name: '通天钢立柱', group: '金属支架' },
+  { type: 'slottedUpright', name: '壁挂槽轨立柱', group: '金属支架' },
+  { type: 'shelfBracket', name: '层板托架', group: '金属支架' },
+  { type: 'railBracket', name: '挂衣杆支架', group: '金属支架' },
+  { type: 'wireShelf', name: '网格层板', group: '金属支架' },
+  { type: 'catPost', name: '剑麻爬柱', group: '猫具组件' },
+  { type: 'catPlatform', name: '猫跳台', group: '猫具组件' },
+  { type: 'catHouse', name: '猫窝 / 城堡屋', group: '猫具组件' },
+  { type: 'catHammock', name: '猫吊床', group: '猫具组件' },
+  { type: 'catBridge', name: '猫跳桥', group: '猫具组件' },
+  { type: 'catScratcher', name: '猫抓板', group: '猫具组件' },
+  { type: 'catToy', name: '逗猫球', group: '猫具组件' },
+  { type: 'catLadder', name: '猫爬梯', group: '猫具组件' },
 ]
+
+export const CAT_HARDWARE = HARDWARE_CATALOG.filter((h) => h.group === '猫具组件')
+export const METAL_HARDWARE = HARDWARE_CATALOG.filter((h) => h.group === '金属支架')
 
 export const DOOR_TYPES = [
   { id: 'leftHinge', name: '左开平开门' },

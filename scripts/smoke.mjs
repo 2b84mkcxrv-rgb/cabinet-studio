@@ -15,8 +15,8 @@ try {
   await page.goto(BASE, { waitUntil: 'networkidle' })
   await page.waitForSelector('.catalog-card', { timeout: 15000 })
   const cards = await page.locator('.catalog-card').count()
-  if (cards !== 19) throw new Error(`首页柜体入口数量应为 19，实际 ${cards}`)
-  log('首页加载成功，19 个柜体入口')
+  if (cards !== 22) throw new Error(`首页柜体入口数量应为 22，实际 ${cards}`)
+  log('首页加载成功，22 个柜体入口')
 
   await page.locator('.catalog-card').first().click()
   await page.waitForSelector('.editor', { timeout: 10000 })
