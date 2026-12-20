@@ -64,12 +64,8 @@ BASE_URL=http://127.0.0.1:4173/cabinet-studio/ npm run test:e2e   # 测生产构
 项目已配置 GitHub Actions 自动部署，Vite base 路径固定为 `/cabinet-studio/`，与仓库名对应。
 
 1. 在 GitHub 新建一个名为 `cabinet-studio` 的公开仓库（不要勾选 README/gitignore/license 初始化选项）。
-2. 在本地项目目录执行：
+2. 本地仓库已初始化并提交到 `main` 分支，只需在项目目录执行两行：
    ```bash
-   git init
-   git add .
-   git commit -m "Initial commit"
-   git branch -M main
    git remote add origin https://github.com/<你的用户名>/cabinet-studio.git
    git push -u origin main
    ```
