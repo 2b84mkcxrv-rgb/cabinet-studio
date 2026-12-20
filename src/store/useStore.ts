@@ -1,0 +1,324 @@
+import { create } from 'zustand'
+import type {
+  Cabinet, Door, Drawer, Hardware, Panel, Project, ProjectMeta, ToolMode, ViewMode,
+} from '../types'
+import { calculateCabinet } from '../engine/calc'
+import { createCabinet, createHardware, createProject, uid } from '../data/factory'
+import type { CatalogItem } from '../data/catalog'
+import { deleteProject, duplicateProject, listProjects, loadProject, saveProject } from '../db'
+
+type PartKind = 'panel' | 'door' | 'drawer' | 'hardware'
+interface Selection { kind: PartKind; id: string }
+
+interface StudioState {
+  project: Project | null
+  meta: ProjectMeta[]
+  selectedCabinetId: string | null
+  selection: Selection | null
+  view: ViewMode
+  tool: ToolMode
+  showDoors: boolean
+  wireframe: boolean
+  measuring: boolean
+  history: Project[]
+  future: Project[]
+  saving: boolean
+  toast: string | null
+
+  init: () => Promise<void>
+  newProject: (name?: string) => void
+  closeProject: () => void
+  openProject: (id: string) => Promise<void>
+  refreshMeta: () => Promise<void>
+  saveNow: () => Promise<void>
+  removeProject: (id: string) => Promise<void>
+  copyProject: (id: string) => Promise<void>
+  importProject: (json: string) => boolean
+  renameProject: (name: string) => void
+  renameProjectById: (id: string, name: string) => Promise<void>
+
+  addCabinet: (item: CatalogItem) => void
+  removeCabinet: (id: string) => void
+  duplicateCabinet: (id: string) => void
+  updateCabinet: (id: string, patch: Partial<Cabinet>, recalc?: boolean) => void
+  selectCabinet: (id: string | null) => void
+  selectPart: (sel: Selection | null) => void
+  setView: (view: ViewMode) => void
+  setTool: (tool: ToolMode) => void
+  toggleDoors: () => void
+  toggleWireframe: () => void
+  toggleMeasuring: () => void
+
+  updatePanel: (cabinetId: string, id: string, patch: Partial<Panel>) => void
+  addPanel: (cabinetId: string) => void
+  removePanel: (cabinetId: string, id: string) => void
+  updateDoor: (cabinetId: string, id: string, patch: Partial<Door>) => void
+  toggleDoor: (cabinetId: string, id: string) => void
+  updateDrawer: (cabinetId: string, id: string, patch: Partial<Drawer>) => void
+  toggleDrawer: (cabinetId: string, id: string) => void
+  addHardware: (cabinetId: string, type: Hardware['type']) => void
+  updateHardware: (cabinetId: string, id: string, patch: Partial<Hardware>) => void
+  removeHardware: (cabinetId: string, id: string) => void
+
+  setSettings: (patch: Partial<Project['settings']>) => void
+  addMaterial: (material: Project['materials'][number]) => void
+  setAISettings: (patch: Partial<Project['ai']>) => void
+  undo: () => void
+  redo: () => void
+  showToast: (message: string | null) => void
+}
+
+let autosaveTimer: ReturnType<typeof setTimeout> | undefined
+
+function scheduleAutosave(get: () => StudioState, set: (partial: Partial<StudioState>) => void) {
+  clearTimeout(autosaveTimer)
+  autosaveTimer = setTimeout(async () => {
+    const p = get().project
+    if (!p) return
+    set({ saving: true })
+    try {
+      await saveProject(p)
+      const meta = await listProjects()
+      set({ meta })
+    } finally {
+      set({ saving: false })
+    }
+  }, 600)
+}
+
+function mutate(
+  get: () => StudioState,
+  set: (partial: Partial<StudioState>) => void,
+  updater: (p: Project) => Project,
+  options: { history?: boolean; recalc?: boolean } = {},
+) {
+  const current = get().project
+  if (!current) return
+  const next = updater(structuredClone(current))
+  const project = options.recalc === false ? next : { ...next, cabinets: next.cabinets.map(calculateCabinet) }
+  set({
+    project: { ...project, updatedAt: Date.now() },
+    history: options.history === false ? get().history : [...get().history.slice(-49), structuredClone(current)],
+    future: [],
+  })
+  scheduleAutosave(get, set)
+}
+
+export const useStore = create<StudioState>((set, get) => ({
+  project: null,
+  meta: [],
+  selectedCabinetId: null,
+  selection: null,
+  view: '3d',
+  tool: 'select',
+  showDoors: true,
+  wireframe: false,
+  measuring: false,
+  history: [],
+  future: [],
+  saving: false,
+  toast: null,
+
+  init: async () => {
+    const meta = await listProjects()
+    set({ meta })
+    const lastId = localStorage.getItem('cabinet-studio-last')
+    if (lastId && meta.some((m) => m.id === lastId)) {
+      const p = await loadProject(lastId)
+      if (p) set({ project: p, selectedCabinetId: p.cabinets[0]?.id ?? null })
+    }
+  },
+  newProject: (name = '未命名工程') => {
+    const p = createProject(name)
+    localStorage.setItem('cabinet-studio-last', p.id)
+    set({ project: p, selectedCabinetId: null, selection: null, history: [], future: [], view: '3d' })
+    scheduleAutosave(get, set)
+  },
+  closeProject: () => {
+    localStorage.removeItem('cabinet-studio-last')
+    set({ project: null, selectedCabinetId: null, selection: null, history: [], future: [] })
+  },
+  openProject: async (id) => {
+    const p = await loadProject(id)
+    if (p) {
+      localStorage.setItem('cabinet-studio-last', id)
+      set({ project: p, selectedCabinetId: p.cabinets[0]?.id ?? null, selection: null, history: [], future: [], view: '3d' })
+    }
+  },
+  refreshMeta: async () => set({ meta: await listProjects() }),
+  saveNow: async () => {
+    const p = get().project
+    if (!p) return
+    clearTimeout(autosaveTimer)
+    set({ saving: true })
+    await saveProject(p)
+    set({ meta: await listProjects(), saving: false, toast: '工程已保存到本地' })
+    setTimeout(() => get().showToast(null), 2200)
+  },
+  removeProject: async (id) => {
+    await deleteProject(id)
+    set({ meta: await listProjects() })
+    if (get().project?.id === id) set({ project: null })
+  },
+  copyProject: async (id) => {
+    const copy = await duplicateProject(id)
+    if (copy) {
+      set({ meta: await listProjects() })
+      await get().openProject(copy.id)
+    }
+  },
+  importProject: (json) => {
+    try {
+      const data = JSON.parse(json) as Project
+      if (!data || typeof data !== 'object' || !Array.isArray(data.cabinets)) throw new Error('格式错误')
+      const project: Project = {
+        ...createProject(data.name || '导入的工程'),
+        ...data,
+        settings: { ...createProject().settings, ...data.settings },
+        ai: data.ai ?? { endpoint: '', model: '', apiKey: '', enabled: false },
+      }
+      project.cabinets = project.cabinets.map(calculateCabinet)
+      localStorage.setItem('cabinet-studio-last', project.id)
+      set({ project, selectedCabinetId: project.cabinets[0]?.id ?? null, selection: null, history: [], future: [] })
+      scheduleAutosave(get, set)
+      get().showToast('工程导入成功')
+      setTimeout(() => get().showToast(null), 2200)
+      return true
+    } catch (e) {
+      get().showToast(`导入失败：${(e as Error).message}`)
+      setTimeout(() => get().showToast(null), 3000)
+      return false
+    }
+  },
+  renameProject: (name) => mutate(get, set, (p) => ({ ...p, name }), { history: false }),
+  renameProjectById: async (id, name) => {
+    const p = await loadProject(id)
+    if (p) await saveProject({ ...p, name, updatedAt: Date.now() })
+    set({ meta: await listProjects() })
+    if (get().project?.id === id) set({ project: { ...get().project!, name } })
+  },
+
+  addCabinet: (item) => {
+    const cabinet = createCabinet(item, get().project?.settings)
+    mutate(get, set, (p) => ({ ...p, cabinets: [...p.cabinets, cabinet] }), { recalc: false })
+    set({ selectedCabinetId: cabinet.id, selection: null })
+  },
+  removeCabinet: (id) => {
+    mutate(get, set, (p) => ({ ...p, cabinets: p.cabinets.filter((c) => c.id !== id) }), { recalc: false })
+    if (get().selectedCabinetId === id) set({ selectedCabinetId: null, selection: null })
+  },
+  duplicateCabinet: (id) => {
+    const source = get().project?.cabinets.find((c) => c.id === id)
+    if (!source) return
+    const copy: Cabinet = structuredClone(source)
+    copy.id = uid()
+    copy.name = `${source.name} 副本`
+    copy.position = [source.position[0] + source.width + 100, source.position[1], source.position[2]]
+    copy.panels = copy.panels.map((p) => ({ ...p, id: p.id.replace(source.id, copy.id), groupId: p.groupId?.replace(source.id, copy.id) }))
+    copy.doors = copy.doors.map((p) => ({ ...p, id: p.id.replace(source.id, copy.id) }))
+    copy.drawers = copy.drawers.map((p) => ({ ...p, id: p.id.replace(source.id, copy.id) }))
+    copy.hardware = copy.hardware.map((p) => ({ ...p, id: uid() }))
+    mutate(get, set, (p) => ({ ...p, cabinets: [...p.cabinets, copy] }), { recalc: false })
+    set({ selectedCabinetId: copy.id })
+  },
+  updateCabinet: (id, patch, recalc = true) => {
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => (c.id === id ? (recalc ? calculateCabinet({ ...c, ...patch }) : { ...c, ...patch }) : c)),
+    }), { recalc: false })
+  },
+  selectCabinet: (id) => set({ selectedCabinetId: id, selection: null }),
+  selectPart: (selection) => set({ selection }),
+  setView: (view) => set({ view }),
+  setTool: (tool) => set({ tool }),
+  toggleDoors: () => set({ showDoors: !get().showDoors }),
+  toggleWireframe: () => set({ wireframe: !get().wireframe }),
+  toggleMeasuring: () => set({ measuring: !get().measuring }),
+
+  updatePanel: (cabinetId, id, patch) => mutate(get, set, (p) => ({
+    ...p,
+    cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, panels: c.panels.map((x) => x.id === id ? { ...x, ...patch } : x) } : c),
+  }), { recalc: false }),
+  addPanel: (cabinetId) => {
+    const id = uid()
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => c.id === cabinetId ? {
+        ...c,
+        panels: [...c.panels, {
+          id, kind: 'fixedShelf', name: '自定义板件', size: [300, 18, 300] as [number, number, number],
+          position: [c.width / 2, c.height / 2, c.depth / 2] as [number, number, number],
+          rotation: [0, 0, 0] as [number, number, number], thickness: c.boardThickness,
+          materialId: c.materialId, visible: true, locked: false,
+        }],
+      } : c),
+    }), { recalc: false })
+    set({ selection: { kind: 'panel', id } })
+  },
+  removePanel: (cabinetId, id) => {
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, panels: c.panels.filter((x) => x.id !== id) } : c),
+    }), { recalc: false })
+    if (get().selection?.id === id) set({ selection: null })
+  },
+  updateDoor: (cabinetId, id, patch) => mutate(get, set, (p) => ({
+    ...p,
+    cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, doors: c.doors.map((x) => x.id === id ? { ...x, ...patch } : x) } : c),
+  }), { recalc: false }),
+  toggleDoor: (cabinetId, id) => {
+    const c = get().project?.cabinets.find((x) => x.id === cabinetId)
+    const d = c?.doors.find((x) => x.id === id)
+    if (d) get().updateDoor(cabinetId, id, { isOpen: !d.isOpen })
+  },
+  updateDrawer: (cabinetId, id, patch) => mutate(get, set, (p) => ({
+    ...p,
+    cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, drawers: c.drawers.map((x) => x.id === id ? { ...x, ...patch } : x) } : c),
+  }), { recalc: false }),
+  toggleDrawer: (cabinetId, id) => {
+    const c = get().project?.cabinets.find((x) => x.id === cabinetId)
+    const d = c?.drawers.find((x) => x.id === id)
+    if (d) get().updateDrawer(cabinetId, id, { extension: d.extension > 0 ? 0 : Math.max(150, d.size[2] * 0.8) })
+  },
+  addHardware: (cabinetId, type) => {
+    const c = get().project?.cabinets.find((x) => x.id === cabinetId)
+    if (!c) return
+    const h = createHardware(type, c)
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((x) => x.id === cabinetId ? { ...x, hardware: [...x.hardware, h] } : x),
+    }), { recalc: false })
+    set({ selection: { kind: 'hardware', id: h.id } })
+  },
+  updateHardware: (cabinetId, id, patch) => mutate(get, set, (p) => ({
+    ...p,
+    cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, hardware: c.hardware.map((x) => x.id === id ? { ...x, ...patch } : x) } : c),
+  }), { recalc: false }),
+  removeHardware: (cabinetId, id) => {
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, hardware: c.hardware.filter((x) => x.id !== id) } : c),
+    }), { recalc: false })
+    if (get().selection?.id === id) set({ selection: null })
+  },
+
+  setSettings: (patch) => mutate(get, set, (p) => ({ ...p, settings: { ...p.settings, ...patch } })),
+  addMaterial: (material) => mutate(get, set, (p) => ({ ...p, materials: [...p.materials, material] }), { recalc: false }),
+  setAISettings: (patch) => mutate(get, set, (p) => ({ ...p, ai: { ...p.ai, ...patch } }), { recalc: false }),
+
+  undo: () => {
+    const { history, project, future } = get()
+    if (!project || history.length === 0) return
+    const previous = history[history.length - 1]
+    set({ project: previous, history: history.slice(0, -1), future: [structuredClone(project), ...future].slice(0, 50) })
+    scheduleAutosave(get, set)
+  },
+  redo: () => {
+    const { history, project, future } = get()
+    if (!project || future.length === 0) return
+    const next = future[0]
+    set({ project: next, history: [...history, structuredClone(project)].slice(-50), future: future.slice(1) })
+    scheduleAutosave(get, set)
+  },
+  showToast: (message) => set({ toast: message }),
+}))

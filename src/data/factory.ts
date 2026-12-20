@@ -1,0 +1,122 @@
+import type { Cabinet, Hardware, HardwareType, Project, ProjectSettings, Vec3 } from '../types'
+import { DEFAULT_MATERIALS } from './materials'
+import type { CatalogItem } from './catalog'
+import { calculateCabinet } from '../engine/calc'
+import { shapeOutline } from '../engine/geometry'
+
+export const uid = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+
+export const DEFAULT_SETTINGS: ProjectSettings = {
+  boardThickness: 18,
+  backThickness: 9,
+  doorThickness: 18,
+  doorGap: 3,
+  toeKickHeight: 80,
+  snap: 5,
+  gridVisible: true,
+  dimensionsVisible: true,
+}
+
+const HARDWARE_SPECS: Partial<Record<HardwareType, { size: Vec3; pos: (w: number, h: number, d: number) => Vec3; material: string }>> = {
+  basket: { size: [400, 120, 420], pos: (w, h) => [w / 2, h * 0.35, 320], material: 'gray' },
+  seasoningBasket: { size: [300, 100, 380], pos: (w, h) => [w / 2, h * 0.35, 320], material: 'gray' },
+  bowlBasket: { size: [420, 150, 420], pos: (w, h) => [w / 2, h * 0.35, 320], material: 'gray' },
+  clothBasket: { size: [420, 140, 420], pos: (w, h) => [w / 2, h * 0.4, 320], material: 'gray' },
+  pantsRack: { size: [450, 60, 400], pos: (w, h) => [w / 2, h * 0.45, 320], material: 'champagne' },
+  pullOutShelf: { size: [450, 25, 420], pos: (w, h) => [w / 2, h * 0.5, 320], material: 'gray' },
+  tallBasket: { size: [280, 900, 420], pos: (w, h) => [w / 2, h * 0.45, 320], material: 'gray' },
+  carousel: { size: [500, 30, 500], pos: (w, h, d) => [w / 2, h * 0.4, d / 2], material: 'champagne' },
+  flyfish: { size: [450, 350, 450], pos: (w, h, d) => [w / 2, h * 0.4, d / 2], material: 'gray' },
+  rotatingShoe: { size: [420, 700, 420], pos: (w, h, d) => [w / 2, h * 0.45, d / 2], material: 'gray' },
+  rotatingHanger: { size: [450, 1200, 450], pos: (w, h, d) => [w / 2, h * 0.5, d / 2], material: 'champagne' },
+  hangerRod: { size: [30, 30, 400], pos: (w, h, d) => [w / 2, h * 0.62, d / 2], material: 'champagne' },
+  ledStrip: { size: [20, 12, 300], pos: (w, h, d) => [w / 2, h - 40, d - 60], material: 'white' },
+  hinge: { size: [35, 12, 12], pos: (w, h, d) => [w / 2, h / 2, d - 10], material: 'gray' },
+  handle: { size: [160, 18, 22], pos: (w, h, d) => [w / 2, h / 2, d + 30], material: 'champagne' },
+  toeKickLine: { size: [100, 8, 8], pos: (w, h, d) => [w / 2, 40, d - 20], material: 'white' },
+  sink: { size: [500, 25, 380], pos: (w, h) => [w / 2, h - 15, 300], material: 'white' },
+  washbasin: { size: [450, 160, 340], pos: (w, h) => [w / 2, h - 10, 300], material: 'white' },
+  faucet: { size: [40, 280, 40], pos: (w, h) => [w / 2, h - 20, 470], material: 'champagne' },
+  socket: { size: [80, 80, 12], pos: (w, h, d) => [w / 2, h * 0.4, d - 8], material: 'white' },
+}
+
+export function createHardware(type: HardwareType, cabinet: Cabinet): Hardware {
+  const spec = HARDWARE_SPECS[type] ?? { size: [200, 100, 200] as Vec3, pos: (w: number, h: number, d: number): Vec3 => [w / 2, h / 2, d / 2], material: 'gray' }
+  const name = {
+    basket: '普通拉篮', seasoningBasket: '调味拉篮', bowlBasket: '碗篮', clothBasket: '衣物拉篮',
+    pantsRack: '裤架', pullOutShelf: '拉出式储物架', tallBasket: '高柜拉篮', carousel: '旋转转盘',
+    flyfish: '转角飞碟', rotatingShoe: '旋转鞋架', rotatingHanger: '旋转衣架', hangerRod: '衣通',
+    ledStrip: '灯带', hinge: '铰链', handle: '拉手', toeKickLine: '踢脚线', sink: '水槽',
+    washbasin: '洗手盆', faucet: '龙头', socket: '插座预留位',
+  }[type]
+  return {
+    id: uid(),
+    type,
+    name,
+    size: [...spec.size] as Vec3,
+    position: spec.pos(cabinet.width, cabinet.height, cabinet.depth),
+    rotation: [0, 0, 0],
+    materialId: spec.material,
+    visible: true,
+    spin: 0,
+    extended: 0,
+  }
+}
+
+export function createCabinet(item: CatalogItem, settings: ProjectSettings = DEFAULT_SETTINGS): Cabinet {
+  const base: Cabinet = {
+    id: uid(),
+    name: item.name,
+    category: item.category,
+    shape: item.shape,
+    width: item.width,
+    height: item.height,
+    depth: item.depth,
+    outline: shapeOutline(item.shape, item.width, item.depth),
+    shapeParams: {},
+    position: [0, 0, 0],
+    rotationY: 0,
+    boardThickness: settings.boardThickness,
+    backThickness: settings.backThickness,
+    doorThickness: settings.doorThickness,
+    doorGap: settings.doorGap,
+    toeKickHeight: settings.toeKickHeight,
+    shelfCount: item.shelfCount,
+    dividerCount: item.dividerCount,
+    drawerCount: item.drawerCount,
+    ruleId: item.ruleId,
+    materialId: item.materialId,
+    panels: [],
+    doors: [],
+    drawers: [],
+    hardware: item.hardware.map((type) => createHardware(type, {
+      id: 'temp', name: item.name, category: item.category, shape: item.shape,
+      width: item.width, height: item.height, depth: item.depth, outline: [], shapeParams: {},
+      position: [0, 0, 0], rotationY: 0, boardThickness: settings.boardThickness,
+      backThickness: settings.backThickness, doorThickness: settings.doorThickness,
+      doorGap: settings.doorGap, toeKickHeight: settings.toeKickHeight,
+      shelfCount: item.shelfCount, dividerCount: item.dividerCount, drawerCount: item.drawerCount,
+      ruleId: item.ruleId, materialId: item.materialId, panels: [], doors: [], drawers: [], hardware: [],
+      visible: true, locked: false,
+    })),
+    visible: true,
+    locked: false,
+  }
+  return calculateCabinet(base)
+}
+
+export function createProject(name = '未命名工程'): Project {
+  return {
+    id: uid(),
+    name,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+    cabinets: [],
+    materials: DEFAULT_MATERIALS.map((m) => ({ ...m })),
+    settings: { ...DEFAULT_SETTINGS },
+    ai: { endpoint: '', model: '', apiKey: '', enabled: false },
+  }
+}

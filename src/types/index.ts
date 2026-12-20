@@ -1,0 +1,256 @@
+/** 全屋定制设计器核心数据模型。所有长度单位统一为毫米(mm)，3D 渲染时转换为米。 */
+
+export type Vec2 = [number, number]
+export type Vec3 = [number, number, number]
+
+export type CabinetCategory =
+  | 'wardrobe'
+  | 'cloakroom'
+  | 'kitchenBase'
+  | 'kitchenWall'
+  | 'tallCabinet'
+  | 'sinkCabinet'
+  | 'bathroomCabinet'
+  | 'sideboard'
+  | 'shoeCabinet'
+  | 'tvCabinet'
+  | 'balconyCabinet'
+  | 'storage'
+  | 'wineCabinet'
+  | 'bookshelf'
+  | 'displayCabinet'
+  | 'tatami'
+  | 'stairCabinet'
+  | 'irregular'
+  | 'custom'
+
+export type CabinetShape =
+  | 'oneLine'
+  | 'L'
+  | 'U'
+  | 'corner'
+  | 'trapezoid'
+  | 'bevel'
+  | 'arc'
+  | 'polygon'
+  | 'slopedTop'
+  | 'irregular'
+  | 'custom'
+
+export type PanelKind =
+  | 'leftSide'
+  | 'rightSide'
+  | 'top'
+  | 'bottom'
+  | 'back'
+  | 'fixedShelf'
+  | 'adjustableShelf'
+  | 'divider'
+  | 'door'
+  | 'drawerFront'
+  | 'drawerSide'
+  | 'drawerBottom'
+  | 'toeKick'
+  | 'filler'
+  | 'edgePanel'
+
+export type DoorType =
+  | 'leftHinge'
+  | 'rightHinge'
+  | 'double'
+  | 'sliding'
+  | 'folding'
+  | 'liftUp'
+  | 'flipDown'
+  | 'glass'
+  | 'open'
+
+export type DrawerType = 'standard' | 'hidden' | 'multi' | 'tall'
+
+export type HardwareType =
+  | 'basket'
+  | 'seasoningBasket'
+  | 'bowlBasket'
+  | 'clothBasket'
+  | 'pantsRack'
+  | 'pullOutShelf'
+  | 'tallBasket'
+  | 'carousel'
+  | 'flyfish'
+  | 'rotatingShoe'
+  | 'rotatingHanger'
+  | 'hangerRod'
+  | 'ledStrip'
+  | 'hinge'
+  | 'handle'
+  | 'toeKickLine'
+  | 'sink'
+  | 'washbasin'
+  | 'faucet'
+  | 'socket'
+
+export type MaterialType = 'solid' | 'wood' | 'glass' | 'texture'
+
+export interface Material {
+  id: string
+  name: string
+  type: MaterialType
+  color: string
+  color2?: string
+  roughness: number
+  metalness: number
+  opacity: number
+  textureData?: string
+}
+
+/** 可追溯的计算公式描述 */
+export interface Trace {
+  expression: string
+  inputs: Record<string, number>
+  result: number
+  ruleId: string
+}
+
+export interface Panel {
+  id: string
+  kind: PanelKind
+  name: string
+  size: Vec3
+  position: Vec3
+  rotation: Vec3
+  thickness: number
+  materialId: string
+  visible: boolean
+  locked: boolean
+  /** 抽屉等组件的分组，用于整体拉出动画 */
+  groupId?: string
+  /** 自定义二维轮廓（相对板件中心，单位 mm），配合 extrudeAxis 生成真实异形几何 */
+  shapePoints?: Vec2[]
+  extrudeAxis?: 'z' | 'y'
+  trace?: Trace
+}
+
+export interface Door {
+  id: string
+  type: DoorType
+  name: string
+  size: Vec3
+  position: Vec3
+  rotation: Vec3
+  thickness: number
+  gap: number
+  materialId: string
+  visible: boolean
+  isOpen: boolean
+  openAngle: number
+  hingeSide: 'left' | 'right'
+  trace?: Trace
+}
+
+export interface Drawer {
+  id: string
+  type: DrawerType
+  name: string
+  size: Vec3
+  position: Vec3
+  materialId: string
+  visible: boolean
+  extension: number
+  softClose: boolean
+  frontThickness: number
+  trace?: Trace
+}
+
+export interface Hardware {
+  id: string
+  type: HardwareType
+  name: string
+  size: Vec3
+  position: Vec3
+  rotation: Vec3
+  materialId: string
+  visible: boolean
+  spin: number
+  extended: number
+  trace?: Trace
+}
+
+export interface CabinetRule {
+  id: string
+  name: string
+  description: string
+  shelfLayout: 'even' | 'topHeavy' | 'bottomHeavy' | 'none'
+  doorLayout: 'full' | 'double' | 'split' | 'none'
+  backInset: 'inside' | 'flush' | 'none'
+  toeKick: boolean
+}
+
+export interface Cabinet {
+  id: string
+  name: string
+  category: CabinetCategory
+  shape: CabinetShape
+  width: number
+  height: number
+  depth: number
+  outline: Vec2[]
+  /** 异形参数：arm=臂厚, bevel=切角, bulge=弧度, slope=斜顶落差 */
+  shapeParams: Record<string, number | string>
+  position: Vec3
+  rotationY: number
+  boardThickness: number
+  backThickness: number
+  doorThickness: number
+  doorGap: number
+  toeKickHeight: number
+  shelfCount: number
+  dividerCount: number
+  drawerCount: number
+  ruleId: string
+  materialId: string
+  panels: Panel[]
+  doors: Door[]
+  drawers: Drawer[]
+  hardware: Hardware[]
+  visible: boolean
+  locked: boolean
+}
+
+export interface ProjectSettings {
+  boardThickness: number
+  backThickness: number
+  doorThickness: number
+  doorGap: number
+  toeKickHeight: number
+  snap: number
+  gridVisible: boolean
+  dimensionsVisible: boolean
+}
+
+export interface AISettings {
+  endpoint: string
+  model: string
+  apiKey: string
+  enabled: boolean
+}
+
+export interface Project {
+  id: string
+  name: string
+  createdAt: number
+  updatedAt: number
+  cabinets: Cabinet[]
+  materials: Material[]
+  settings: ProjectSettings
+  ai: AISettings
+}
+
+export interface ProjectMeta {
+  id: string
+  name: string
+  updatedAt: number
+  cabinetCount: number
+}
+
+export type ViewMode = '3d' | 'front' | 'side' | 'top' | 'structure' | 'outline'
+export type ToolMode = 'select' | 'move' | 'rotate'
