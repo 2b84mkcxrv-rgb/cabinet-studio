@@ -5,12 +5,12 @@
   "type": "module",
   "description": "Cabinet Studio - 全屋定制智能柜体设计器",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 5180",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "node scripts/smoke.mjs && node scripts/smoke-phase2.mjs && node scripts/smoke-phase3.mjs && node scripts/smoke-addon.mjs && node scripts/smoke-mobile.mjs"
+    "test:e2e": "node scripts/smoke.mjs && node scripts/smoke-phase2.mjs && node scripts/smoke-phase3.mjs && node scripts/smoke-addon.mjs && node scripts/smoke-mobile.mjs && node scripts/smoke-optimize.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.0",

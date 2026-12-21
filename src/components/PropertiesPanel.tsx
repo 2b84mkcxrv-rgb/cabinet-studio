@@ -12,6 +12,14 @@ const STRUCT_PARAM_LABELS: Record<string, string> = {
   uprights: '立柱数量', shelfDepth: '层板深度', hanger: '挂衣杆',
 }
 
+const PANEL_KIND_LABELS: Record<string, string> = {
+  leftSide: '左侧板', rightSide: '右侧板', top: '顶板', bottom: '底板', back: '背板',
+  fixedShelf: '固定层板', adjustableShelf: '活动层板', divider: '竖隔板',
+  drawerFront: '抽屉面板', drawerSide: '抽屉侧板', drawerBottom: '抽屉底板',
+  toeKick: '踢脚板', filler: '收口板', edgePanel: '边立板',
+}
+const PANEL_KINDS = Object.keys(PANEL_KIND_LABELS)
+
 function NumberField({ label, value, onChange, step = 1, min, max, suffix = 'mm' }: {
   label: string; value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; suffix?: string
 }) {
@@ -19,8 +27,8 @@ function NumberField({ label, value, onChange, step = 1, min, max, suffix = 'mm'
     <label className="field">
       <span>{label}</span>
       <div className="field-input">
-        <input type="number" value={Math.round(value * 100) / 100} step={step} min={min} max={max}
-          onChange={(e) => { const v = Number(e.target.value); if (!Number.isNaN(v)) onChange(v) }} />
+        <input type="number" value={Number.isFinite(value) ? Math.round(value * 100) / 100 : 0} step={step} min={min} max={max}
+          onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange(min !== undefined ? Math.max(min, v) : v) }} />
         <em>{suffix}</em>
       </div>
     </label>
@@ -187,13 +195,13 @@ function PanelProps({ cabinet, panel, update, remove }: {
   return (
     <Section title={`选中板件 · ${panel.name}`}>
       <label className="field"><span>类型</span><select value={panel.kind} onChange={(e) => update(cabinet.id, panel.id, { kind: e.target.value as Panel['kind'] })}>
-        {['leftSide', 'rightSide', 'top', 'bottom', 'back', 'fixedShelf', 'adjustableShelf', 'divider', 'drawerFront', 'drawerSide', 'drawerBottom', 'toeKick', 'filler', 'edgePanel'].map((k) => <option key={k} value={k}>{k}</option>)}
+        {PANEL_KINDS.map((k) => <option key={k} value={k}>{PANEL_KIND_LABELS[k]}</option>)}
       </select></label>
       <div className="field-grid">
-        <NumberField label="宽" value={panel.size[0]} onChange={(v) => update(cabinet.id, panel.id, { size: [v, panel.size[1], panel.size[2]] })} />
-        <NumberField label="高" value={panel.size[1]} onChange={(v) => update(cabinet.id, panel.id, { size: [panel.size[0], v, panel.size[2]] })} />
-        <NumberField label="深" value={panel.size[2]} onChange={(v) => update(cabinet.id, panel.id, { size: [panel.size[0], panel.size[1], v] })} />
-        <NumberField label="厚度" value={panel.thickness} onChange={(v) => update(cabinet.id, panel.id, { thickness: v })} />
+        <NumberField label="宽" value={panel.size[0]} min={1} onChange={(v) => update(cabinet.id, panel.id, { size: [v, panel.size[1], panel.size[2]] })} />
+        <NumberField label="高" value={panel.size[1]} min={1} onChange={(v) => update(cabinet.id, panel.id, { size: [panel.size[0], v, panel.size[2]] })} />
+        <NumberField label="深" value={panel.size[2]} min={1} onChange={(v) => update(cabinet.id, panel.id, { size: [panel.size[0], panel.size[1], v] })} />
+        <NumberField label="厚度" value={panel.thickness} min={1} onChange={(v) => update(cabinet.id, panel.id, { thickness: v })} />
       </div>
       <div className="field-grid">
         <NumberField label="X" value={panel.position[0]} onChange={(v) => update(cabinet.id, panel.id, { position: [v, panel.position[1], panel.position[2]] })} />
@@ -219,10 +227,10 @@ function DoorProps({ cabinet, door, update, toggle }: {
         {DOOR_TYPES.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
       </select></label>
       <div className="field-grid">
-        <NumberField label="宽" value={door.size[0]} onChange={(v) => update(cabinet.id, door.id, { size: [v, door.size[1], door.size[2]] })} />
-        <NumberField label="高" value={door.size[1]} onChange={(v) => update(cabinet.id, door.id, { size: [door.size[0], v, door.size[2]] })} />
-        <NumberField label="厚度" value={door.thickness} onChange={(v) => update(cabinet.id, door.id, { thickness: v })} />
-        <NumberField label="门缝" value={door.gap} onChange={(v) => update(cabinet.id, door.id, { gap: v })} />
+        <NumberField label="宽" value={door.size[0]} min={1} onChange={(v) => update(cabinet.id, door.id, { size: [v, door.size[1], door.size[2]] })} />
+        <NumberField label="高" value={door.size[1]} min={1} onChange={(v) => update(cabinet.id, door.id, { size: [door.size[0], v, door.size[2]] })} />
+        <NumberField label="厚度" value={door.thickness} min={1} onChange={(v) => update(cabinet.id, door.id, { thickness: v })} />
+        <NumberField label="门缝" value={door.gap} min={0} onChange={(v) => update(cabinet.id, door.id, { gap: v })} />
         <NumberField label="开启角度" value={door.openAngle} suffix="°" onChange={(v) => update(cabinet.id, door.id, { openAngle: v })} />
       </div>
       <label className="field"><span>铰链侧</span><select value={door.hingeSide} onChange={(e) => update(cabinet.id, door.id, { hingeSide: e.target.value as 'left' | 'right' })}>
@@ -242,10 +250,10 @@ function DrawerProps({ cabinet, drawer, update, toggle }: {
   return (
     <Section title={`选中抽屉 · ${drawer.name}`}>
       <div className="field-grid">
-        <NumberField label="宽" value={drawer.size[0]} onChange={(v) => update(cabinet.id, drawer.id, { size: [v, drawer.size[1], drawer.size[2]] })} />
-        <NumberField label="高" value={drawer.size[1]} onChange={(v) => update(cabinet.id, drawer.id, { size: [drawer.size[0], v, drawer.size[2]] })} />
-        <NumberField label="深" value={drawer.size[2]} onChange={(v) => update(cabinet.id, drawer.id, { size: [drawer.size[0], drawer.size[1], v] })} />
-        <NumberField label="拉出距离" value={drawer.extension} onChange={(v) => update(cabinet.id, drawer.id, { extension: Math.max(0, v) })} />
+        <NumberField label="宽" value={drawer.size[0]} min={1} onChange={(v) => update(cabinet.id, drawer.id, { size: [v, drawer.size[1], drawer.size[2]] })} />
+        <NumberField label="高" value={drawer.size[1]} min={1} onChange={(v) => update(cabinet.id, drawer.id, { size: [drawer.size[0], v, drawer.size[2]] })} />
+        <NumberField label="深" value={drawer.size[2]} min={1} onChange={(v) => update(cabinet.id, drawer.id, { size: [drawer.size[0], drawer.size[1], v] })} />
+        <NumberField label="拉出距离" value={drawer.extension} min={0} onChange={(v) => update(cabinet.id, drawer.id, { extension: Math.max(0, v) })} />
       </div>
       <div className="toggle-row">
         <label><input type="checkbox" checked={drawer.softClose} onChange={(e) => update(cabinet.id, drawer.id, { softClose: e.target.checked })} /> 缓冲滑轨</label>
@@ -264,11 +272,11 @@ function HardwareProps({ cabinet, hardware, update, remove }: {
   return (
     <Section title={`选中五金 · ${hardware.name}`}>
       <div className="field-grid">
-        <NumberField label="宽" value={hardware.size[0]} onChange={(v) => update(cabinet.id, hardware.id, { size: [v, hardware.size[1], hardware.size[2]] })} />
-        <NumberField label="高" value={hardware.size[1]} onChange={(v) => update(cabinet.id, hardware.id, { size: [hardware.size[0], v, hardware.size[2]] })} />
-        <NumberField label="深" value={hardware.size[2]} onChange={(v) => update(cabinet.id, hardware.id, { size: [hardware.size[0], hardware.size[1], v] })} />
+        <NumberField label="宽" value={hardware.size[0]} min={1} onChange={(v) => update(cabinet.id, hardware.id, { size: [v, hardware.size[1], hardware.size[2]] })} />
+        <NumberField label="高" value={hardware.size[1]} min={1} onChange={(v) => update(cabinet.id, hardware.id, { size: [hardware.size[0], v, hardware.size[2]] })} />
+        <NumberField label="深" value={hardware.size[2]} min={1} onChange={(v) => update(cabinet.id, hardware.id, { size: [hardware.size[0], hardware.size[1], v] })} />
         <NumberField label="旋转角" value={hardware.spin} suffix="°" onChange={(v) => update(cabinet.id, hardware.id, { spin: v })} />
-        <NumberField label="拉出" value={hardware.extended} onChange={(v) => update(cabinet.id, hardware.id, { extended: Math.max(0, v) })} />
+        <NumberField label="拉出" value={hardware.extended} min={0} onChange={(v) => update(cabinet.id, hardware.id, { extended: Math.max(0, v) })} />
       </div>
       <div className="field-grid">
         <NumberField label="X" value={hardware.position[0]} onChange={(v) => update(cabinet.id, hardware.id, { position: [v, hardware.position[1], hardware.position[2]] })} />

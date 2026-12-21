@@ -19,16 +19,18 @@ interface DragState {
   startY: number
   original: [number, number, number]
   originalRotation: number
+  /** 是否真的移动过：没有移动的点击不进入历史、不触发保存 */
+  moved: boolean
 }
 
 function useDragHandlers() {
   const { gl, camera } = useThree()
   const drag = useRef<DragState | null>(null)
-  const project = useStore((s) => s.project)
   const tool = useStore((s) => s.tool)
-  const updateCabinet = useStore((s) => s.updateCabinet)
-  const updatePanel = useStore((s) => s.updatePanel)
-  const updateHardware = useStore((s) => s.updateHardware)
+  const beginDrag = useStore((s) => s.beginDrag)
+  const liveUpdateCabinet = useStore((s) => s.liveUpdateCabinet)
+  const liveUpdatePart = useStore((s) => s.liveUpdatePart)
+  const commitDrag = useStore((s) => s.commitDrag)
 
   useEffect(() => {
     const el = gl.domElement
@@ -37,30 +39,39 @@ function useDragHandlers() {
       if (!d || tool === 'select') return
       const dx = e.clientX - d.startX
       const dy = e.clientY - d.startY
+      if (!d.moved) {
+        if (Math.abs(dx) + Math.abs(dy) < 2) return
+        d.moved = true
+        beginDrag()
+      }
       const scale = camera.position.length() * 0.0012
       if (tool === 'move') {
         const next: [number, number, number] = [d.original[0] + dx * scale, d.original[1], d.original[2] - dy * scale]
-        if (d.target === 'cabinet') updateCabinet(d.cabinetId, { position: next }, false)
-        else if (d.target === 'panel') updatePanel(d.cabinetId, d.partId, { position: next })
-        else updateHardware(d.cabinetId, d.partId, { position: next })
+        if (d.target === 'cabinet') liveUpdateCabinet(d.cabinetId, { position: next })
+        else if (d.target === 'panel') liveUpdatePart(d.cabinetId, 'panel', d.partId, { position: next })
+        else liveUpdatePart(d.cabinetId, 'hardware', d.partId, { position: next })
       } else if (tool === 'rotate') {
         const next = d.originalRotation + dx * 0.008
-        if (d.target === 'cabinet') updateCabinet(d.cabinetId, { rotationY: next }, false)
-        else if (d.target === 'panel') updatePanel(d.cabinetId, d.partId, { rotation: [0, next, 0] })
+        if (d.target === 'cabinet') liveUpdateCabinet(d.cabinetId, { rotationY: next })
+        else if (d.target === 'panel') liveUpdatePart(d.cabinetId, 'panel', d.partId, { rotation: [0, next, 0] as [number, number, number] })
       }
     }
-    const onUp = () => { drag.current = null }
+    const onUp = () => {
+      const d = drag.current
+      drag.current = null
+      if (d?.moved) commitDrag()
+    }
     el.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     return () => {
       el.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
     }
-  }, [gl, camera, tool, updateCabinet, updatePanel, updateHardware])
+  }, [gl, camera, tool, beginDrag, liveUpdateCabinet, liveUpdatePart, commitDrag])
 
-  return (state: Omit<DragState, 'startX' | 'startY'>, e: { clientX: number; clientY: number }) => {
+  return (state: Omit<DragState, 'startX' | 'startY' | 'moved'>, e: { clientX: number; clientY: number }) => {
     if (tool === 'select') return
-    drag.current = { ...state, startX: e.clientX, startY: e.clientY }
+    drag.current = { ...state, startX: e.clientX, startY: e.clientY, moved: false }
   }
 }
 
@@ -69,7 +80,7 @@ interface PartProps {
   wireframe: boolean
   selected: boolean
   onSelect: (e: { stopPropagation: () => void }) => void
-  startDrag: (state: Omit<DragState, 'startX' | 'startY'>, e: { clientX: number; clientY: number }) => void
+  startDrag: (state: Omit<DragState, 'startX' | 'startY' | 'moved'>, e: { clientX: number; clientY: number }) => void
 }
 
 function PanelMesh({ panel, materials, wireframe, selected, onSelect, startDrag, cabinet }: PartProps & { panel: Panel; materials: Material[] }) {

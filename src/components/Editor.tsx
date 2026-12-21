@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Box, Layers, Eye, Grid2X2, Ruler, Settings2, PanelLeft, PanelRight } from 'lucide-react'
 import type { ViewMode } from '../types'
 import { useStore } from '../store/useStore'
@@ -33,6 +33,37 @@ export function Editor({ onHome }: { onHome: () => void }) {
   if (!project) return null
   const cabinetCount = project.cabinets.length
   const panelCount = project.cabinets.reduce((n, c) => n + c.panels.length, 0)
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+      const mod = e.ctrlKey || e.metaKey
+      const s = useStore.getState()
+      if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); s.saveNow(); return }
+      if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); s.undo(); return }
+      if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); s.redo(); return }
+      if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); if (s.selectedCabinetId) s.duplicateCabinet(s.selectedCabinetId); return }
+      if (typing) return
+      if ((e.key === 'Delete' || e.key === 'Backspace')) {
+        const sel = s.selection
+        if (sel) {
+          e.preventDefault()
+          const c = s.project?.cabinets.find((x) => x.id === s.selectedCabinetId)
+          if (!c) return
+          if (sel.kind === 'panel') c.panels.filter((p) => p.id === sel.id).forEach((p) => s.removePanel(c.id, p.id))
+          else if (sel.kind === 'hardware') s.removeHardware(c.id, sel.id)
+          else if (sel.kind === 'door') s.updateDoor(c.id, sel.id, { visible: false })
+          else if (sel.kind === 'drawer') s.updateDrawer(c.id, sel.id, { visible: false })
+        } else if (s.selectedCabinetId) {
+          const c = s.project?.cabinets.find((x) => x.id === s.selectedCabinetId)
+          if (c && window.confirm(`确定删除柜体「${c.name}」？此操作可撤销。`)) s.removeCabinet(s.selectedCabinetId)
+        }
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   return (
     <div className="editor">
@@ -73,6 +104,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
             <span>板件 <strong>{panelCount}</strong></span>
             <span>单位 <strong>mm</strong></span>
             <span className="status-spacer" />
+            <span className="kbd-hint">快捷键：<kbd>Ctrl+S</kbd> 保存 <kbd>Ctrl+Z</kbd> 撤销 <kbd>Ctrl+D</kbd> 复制 <kbd>Del</kbd> 删除</span>
             <span>本地工程 · 自动保存</span>
           </div>
         </main>

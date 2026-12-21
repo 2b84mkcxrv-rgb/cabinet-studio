@@ -124,7 +124,7 @@ export function Home() {
                 <div className="recent-tools">
                   <button title="重命名" onClick={() => { setRenaming(p.id); setName(p.name) }}><Pencil size={14} /></button>
                   <button title="复制" onClick={() => copyProject(p.id)}><Copy size={14} /></button>
-                  <button title="删除" onClick={() => removeProject(p.id)}><Trash2 size={14} /></button>
+                  <button title="删除" onClick={() => { if (window.confirm(`确定删除工程「${p.name}」？此操作不可恢复，建议先导出 JSON 备份。`)) removeProject(p.id) }}><Trash2 size={14} /></button>
                 </div>
                 {renaming === p.id && (
                   <div className="rename-row">

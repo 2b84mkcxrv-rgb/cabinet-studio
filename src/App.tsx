@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useStore } from './store/useStore'
 import { Home } from './components/Home'
 import { Editor } from './components/Editor'
+import { ErrorBoundary } from './components/ErrorBoundary'
 
 export default function App() {
   const project = useStore((s) => s.project)
@@ -13,5 +14,9 @@ export default function App() {
   }, [init])
 
   if (!ready) return <div className="loading-screen"><div className="loader" /><span>正在加载 Cabinet Studio…</span></div>
-  return project ? <Editor onHome={() => useStore.getState().closeProject()} /> : <Home />
+  return (
+    <ErrorBoundary>
+      {project ? <Editor onHome={() => useStore.getState().closeProject()} /> : <Home />}
+    </ErrorBoundary>
+  )
 }

@@ -23,7 +23,8 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
       if (selection.kind === 'door') useStore.getState().updateDoor(c.id, selection.id, { visible: false })
       if (selection.kind === 'drawer') useStore.getState().updateDrawer(c.id, selection.id, { visible: false })
     } else if (selectedCabinetId) {
-      removeCabinet(selectedCabinetId)
+      const c = project?.cabinets.find((x) => x.id === selectedCabinetId)
+      if (c && window.confirm(`确定删除柜体「${c.name}」？此操作可撤销。`)) removeCabinet(selectedCabinetId)
     }
   }
 

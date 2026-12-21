@@ -63,6 +63,13 @@ interface StudioState {
   setSettings: (patch: Partial<Project['settings']>) => void
   addMaterial: (material: Project['materials'][number]) => void
   setAISettings: (patch: Partial<Project['ai']>) => void
+  /** 拖动开始：存一份历史快照，拖动期间不再每帧入历史 */
+  beginDrag: () => void
+  /** 拖动中：直接替换字段，不深拷贝、不入历史、不自动保存 */
+  liveUpdateCabinet: (id: string, patch: Partial<Cabinet>) => void
+  liveUpdatePart: (cabinetId: string, kind: 'panel' | 'hardware', id: string, patch: Partial<Panel> | Partial<Hardware>) => void
+  /** 拖动结束：触发自动保存 */
+  commitDrag: () => void
   undo: () => void
   redo: () => void
   showToast: (message: string | null) => void
@@ -78,8 +85,10 @@ function scheduleAutosave(get: () => StudioState, set: (partial: Partial<StudioS
     set({ saving: true })
     try {
       await saveProject(p)
-      const meta = await listProjects()
-      set({ meta })
+      set({ meta: await listProjects() })
+    } catch (e) {
+      get().showToast(`自动保存失败：${(e as Error).message}。建议导出 JSON 备份。`)
+      setTimeout(() => get().showToast(null), 5000)
     } finally {
       set({ saving: false })
     }
@@ -129,12 +138,15 @@ export const useStore = create<StudioState>((set, get) => ({
     }
   },
   newProject: (name = '未命名工程') => {
+    // 切换前先把当前工程落盘，避免 600ms 防抖窗口内的修改丢失
+    if (get().project) void get().saveNow()
     const p = createProject(name)
     localStorage.setItem('cabinet-studio-last', p.id)
     set({ project: p, selectedCabinetId: null, selection: null, history: [], future: [], view: '3d' })
     scheduleAutosave(get, set)
   },
   closeProject: () => {
+    if (get().project) void get().saveNow()
     localStorage.removeItem('cabinet-studio-last')
     set({ project: null, selectedCabinetId: null, selection: null, history: [], future: [] })
   },
@@ -151,9 +163,15 @@ export const useStore = create<StudioState>((set, get) => ({
     if (!p) return
     clearTimeout(autosaveTimer)
     set({ saving: true })
-    await saveProject(p)
-    set({ meta: await listProjects(), saving: false, toast: '工程已保存到本地' })
-    setTimeout(() => get().showToast(null), 2200)
+    try {
+      await saveProject(p)
+      set({ meta: await listProjects(), saving: false, toast: '工程已保存到本地' })
+      setTimeout(() => get().showToast(null), 2200)
+    } catch (e) {
+      set({ saving: false })
+      get().showToast(`保存失败：${(e as Error).message}`)
+      setTimeout(() => get().showToast(null), 5000)
+    }
   },
   removeProject: async (id) => {
     await deleteProject(id)
@@ -305,6 +323,29 @@ export const useStore = create<StudioState>((set, get) => ({
   setSettings: (patch) => mutate(get, set, (p) => ({ ...p, settings: { ...p.settings, ...patch } })),
   addMaterial: (material) => mutate(get, set, (p) => ({ ...p, materials: [...p.materials, material] }), { recalc: false }),
   setAISettings: (patch) => mutate(get, set, (p) => ({ ...p, ai: { ...p.ai, ...patch } }), { recalc: false }),
+
+  beginDrag: () => {
+    const s = get()
+    if (!s.project) return
+    set({ history: [...s.history.slice(-49), structuredClone(s.project)], future: [] })
+  },
+  liveUpdateCabinet: (id, patch) => set((s) => s.project ? {
+    project: { ...s.project, cabinets: s.project.cabinets.map((c) => c.id === id ? { ...c, ...patch } : c) },
+  } : {}),
+  liveUpdatePart: (cabinetId, kind, id, patch) => set((s) => {
+    if (!s.project) return {}
+    return {
+      project: {
+        ...s.project,
+        cabinets: s.project.cabinets.map((c) => {
+          if (c.id !== cabinetId) return c
+          if (kind === 'panel') return { ...c, panels: c.panels.map((p) => p.id === id ? { ...p, ...patch } as Panel : p) }
+          return { ...c, hardware: c.hardware.map((p) => p.id === id ? { ...p, ...patch } as Hardware : p) }
+        }),
+      },
+    }
+  }),
+  commitDrag: () => scheduleAutosave(get, set),
 
   undo: () => {
     const { history, project, future } = get()

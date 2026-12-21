@@ -1,6 +1,6 @@
 import { chromium } from 'playwright-core'
 
-const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:5173/cabinet-studio/'
+const BASE = process.env.BASE_URL ?? 'http://127.0.0.1:5180/cabinet-studio/'
 const EDGE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'
 const errors = []
 const log = (...a) => console.log('[phase2]', ...a)

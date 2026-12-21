@@ -23,18 +23,18 @@
 
 ### 方式一：双击启动（不懂命令行也能用）
 
-在 Windows 上双击项目目录里的 **`start-local.bat`**。它会启动本地服务并自动打开浏览器，地址是：
+在 Windows 上双击项目目录里的 **`start-local.bat`**。它会启动本地服务并自动打开浏览器，默认地址是：
 
 ```
-http://127.0.0.1:5173/cabinet-studio/
+http://127.0.0.1:5180/cabinet-studio/
 ```
 
-第一次使用需先安装过依赖（`npm install`，本项目已经装好）。保持名为 `Cabinet Studio Server` 的黑色窗口开着，关掉它网站就停止。
+如果 5180 端口已被占用，脚本会自动顺延到下一个空闲端口（5190 也是同一项目），以黑色窗口里打印的地址为准。第一次使用需先安装过依赖（`npm install`，本项目已经装好）。保持名为 `Cabinet Studio Server` 的黑色窗口开着，关掉它网站就停止。
 
 ### 方式二：命令行
 
 ```bash
-npm run dev        # 开发模式，改代码即时生效 → http://127.0.0.1:5173/cabinet-studio/
+npm run dev        # 开发模式，改代码即时生效 → http://127.0.0.1:5180/cabinet-studio/（被占用会自动换端口，以终端输出为准）
 npm run build      # 生成生产版本到 dist/
 npm run preview    # 预览生产版本 → http://127.0.0.1:4173/cabinet-studio/
 ```
@@ -53,11 +53,11 @@ npm run preview    # 预览生产版本 → http://127.0.0.1:4173/cabinet-studio
 
 ```bash
 npm test                                   # 26 项计算引擎单元测试
-npm run test:e2e                           # 5 套浏览器端到端测试（默认连 5173）
-BASE_URL=http://127.0.0.1:4173/cabinet-studio/ npm run test:e2e   # 测生产构建
+npm run test:e2e                           # 6 套浏览器端到端测试（默认连 5180 开发服务）
+BASE_URL=http://127.0.0.1:4173/cabinet-studio/ npm run test:e2e   # 测生产构建（需先 npm run build && npm run preview）
 ```
 
-五套端到端脚本覆盖：首页/3D/2D/保存恢复/导出面板，形状与门板抽屉五金动画，全部图纸清单导出与 JSON 回导，猫爬架/猫城堡/金属支架工具，以及手机 390×844、平板 820×1180、电脑 1440×900 三种视口（含横向溢出与 3D 实体像素断言）。
+六套端到端脚本覆盖：首页/3D/2D/保存恢复/导出面板，形状与门板抽屉五金动画，全部图纸清单导出与 JSON 回导，猫爬架/猫城堡/金属支架工具，手机 390×844、平板 820×1180、电脑 1440×900 三种视口（含横向溢出与 3D 实体像素断言），以及优化专项（中文板件类型、输入下限夹紧、删除二次确认、返回首页落盘、快捷键、拖动只记一条历史且可撤销）。
 
 ## 部署（GitHub Pages）
 
