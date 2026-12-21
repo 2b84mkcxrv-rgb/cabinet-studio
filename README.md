@@ -69,20 +69,29 @@ BASE_URL=http://127.0.0.1:4173/cabinet-studio/ npm run test:e2e   # 测生产构
 
 六套端到端脚本覆盖：首页/3D/2D/保存恢复/导出面板，形状与门板抽屉五金动画，全部图纸清单导出与 JSON 回导，猫爬架/猫城堡/金属支架工具，手机 390×844、平板 820×1180、电脑 1440×900 三种视口（含横向溢出与 3D 实体像素断言），以及优化专项（中文板件类型、输入下限夹紧、删除二次确认、返回首页落盘、快捷键、拖动只记一条历史且可撤销）。
 
-## 部署（GitHub Pages）
+## 发布到 GitHub Pages（上线）
 
-项目已配置 GitHub Actions 自动部署，Vite base 路径固定为 `/cabinet-studio/`，与仓库名对应。
+项目已按 GitHub 账号 `2b84mkcxrv-rgb` 的 `cabinet-studio` 仓库配置好，Vite base 固定为 `/cabinet-studio/`，并通过 GitHub Actions 自动测试、构建、部署。
 
-1. 在 GitHub 新建一个名为 `cabinet-studio` 的公开仓库（不要勾选 README/gitignore/license 初始化选项）。
-2. 本地仓库已初始化并提交到 `main` 分支，只需在项目目录执行两行：
-   ```bash
-   git remote add origin https://github.com/<你的用户名>/cabinet-studio.git
-   git push -u origin main
-   ```
-3. 打开仓库 `Settings → Pages → Build and deployment`，Source 选择 **GitHub Actions**。
-4. 推送后 `Actions` 页会自动运行测试、构建和部署。完成后网址为 `https://<你的用户名>.github.io/cabinet-studio/`。
+1. 打开 https://github.com/new 新建仓库：
+   - **Repository name** 填 `cabinet-studio`（必须同名）
+   - 选择 **Public**
+   - 不要勾选 Add a README / .gitignore / license（必须是空仓库）
+   - 点击 **Create repository**
+2. 回到项目文件夹 `C://尚硕//side//柜子//cabinet-studio`，双击 **`push-to-github.bat`**：
+   - 弹出 GitHub 登录窗口时按提示登录并授权；
+   - 看到 `Push succeeded!` 即推送成功。
+   - 也可以手动执行：`git remote add origin https://github.com/2b84mkcxrv-rgb/cabinet-studio.git`，再 `git push -u origin main`。
+3. 打开 https://github.com/2b84mkcxrv-rgb/cabinet-studio/settings/pages ，把 **Build and deployment → Source** 选为 **GitHub Actions**。
+4. 打开 https://github.com/2b84mkcxrv-rgb/cabinet-studio/actions 查看进度。`deploy` 变绿后访问：
 
-> 如果仓库名不是 `cabinet-studio`，需同步修改 `vite.config.ts` 中的 `base` 路径。
+```
+https://2b84mkcxrv-rgb.github.io/cabinet-studio/
+```
+
+首次部署约 1–2 分钟。若 Actions 报 “Get Pages site failed / Pages not enabled”，回到第 3 步设置 Source 后点 **Re-run jobs** 即可。之后每次修改代码，提交并推送，Actions 会自动重新测试、构建、部署。
+
+> 如果仓库名不是 `cabinet-studio`，或换了 GitHub 账号，需要同步修改 `vite.config.ts` 中的 `base` 路径和 `push-to-github.bat` 里的用户名。
 
 ## 数据与安全
 
