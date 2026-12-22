@@ -2,17 +2,19 @@ import { useEffect, useMemo, useRef } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { Edges, OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
-import type { Cabinet, Door, Drawer, Hardware, Material, Panel } from '../types'
+import type { Annotation, Cabinet, Door, Drawer, Hardware, Material, Panel } from '../types'
 import { mmToM } from '../engine/geometry'
+import { resolveAnnotation } from '../engine/annotations'
 import { findMaterial } from '../data/materials'
 import { makeExtrudeGeometry, materialProps } from '../utils/threeMaterials'
 import type { ThreeMaterialProps } from '../utils/threeMaterials'
+import { createLabelTexture } from '../utils/labelTexture'
 import { useStore } from '../store/useStore'
 
 const v3 = (p: [number, number, number]): [number, number, number] => [mmToM(p[0]), mmToM(p[1]), mmToM(p[2])]
 
 interface DragState {
-  target: 'cabinet' | 'panel' | 'hardware'
+  target: 'cabinet' | 'panel' | 'hardware' | 'annotation'
   cabinetId: string
   partId: string
   startX: number
@@ -30,6 +32,7 @@ function useDragHandlers() {
   const beginDrag = useStore((s) => s.beginDrag)
   const liveUpdateCabinet = useStore((s) => s.liveUpdateCabinet)
   const liveUpdatePart = useStore((s) => s.liveUpdatePart)
+  const liveUpdateAnnotation = useStore((s) => s.liveUpdateAnnotation)
   const commitDrag = useStore((s) => s.commitDrag)
 
   useEffect(() => {
@@ -49,7 +52,8 @@ function useDragHandlers() {
         const next: [number, number, number] = [d.original[0] + dx * scale, d.original[1], d.original[2] - dy * scale]
         if (d.target === 'cabinet') liveUpdateCabinet(d.cabinetId, { position: next })
         else if (d.target === 'panel') liveUpdatePart(d.cabinetId, 'panel', d.partId, { position: next })
-        else liveUpdatePart(d.cabinetId, 'hardware', d.partId, { position: next })
+        else if (d.target === 'hardware') liveUpdatePart(d.cabinetId, 'hardware', d.partId, { position: next })
+        else liveUpdateAnnotation(d.cabinetId, d.partId, next)
       } else if (tool === 'rotate') {
         const next = d.originalRotation + dx * 0.008
         if (d.target === 'cabinet') liveUpdateCabinet(d.cabinetId, { rotationY: next })
@@ -67,7 +71,7 @@ function useDragHandlers() {
       el.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
     }
-  }, [gl, camera, tool, beginDrag, liveUpdateCabinet, liveUpdatePart, commitDrag])
+  }, [gl, camera, tool, beginDrag, liveUpdateCabinet, liveUpdatePart, liveUpdateAnnotation, commitDrag])
 
   return (state: Omit<DragState, 'startX' | 'startY' | 'moved'>, e: { clientX: number; clientY: number }) => {
     if (tool === 'select') return
@@ -475,6 +479,66 @@ function HardwareMesh({ hardware, materials, wireframe, selected, onSelect, star
   )
 }
 
+/** 3D 中的文字说明：Canvas 纹理精灵（始终面向镜头，可被 3D 截图导出）+ 关联引线 */
+function AnnotationLabel({ cabinet, annotation, selected, onSelect, startDrag }: {
+  cabinet: Cabinet
+  annotation: Annotation
+  selected: boolean
+  onSelect: (e: { stopPropagation: () => void }) => void
+  startDrag: (state: Omit<DragState, 'startX' | 'startY' | 'moved'>, e: { clientX: number; clientY: number }) => void
+}) {
+  const resolved = useMemo(() => resolveAnnotation(cabinet, annotation), [cabinet, annotation])
+  const label = useMemo(() => createLabelTexture(annotation.text, selected), [annotation.text, selected])
+  useEffect(() => () => label.texture.dispose(), [label])
+
+  const dx = resolved.anchor ? resolved.anchor[0] - resolved.position[0] : 0
+  const dy = resolved.anchor ? resolved.anchor[1] - resolved.position[1] : 0
+  const dz = resolved.anchor ? resolved.anchor[2] - resolved.position[2] : 0
+  const hasLeader = !!resolved.anchor && Math.hypot(dx, dy, dz) > 40
+  const leader = useMemo(() => {
+    if (!hasLeader) return null
+    const geometry = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(mmToM(dx), mmToM(dy), mmToM(dz)),
+    ])
+    const material = new THREE.LineBasicMaterial({ color: '#d98a1f', transparent: true, opacity: 0.95, depthTest: false, toneMapped: false })
+    const line = new THREE.Line(geometry, material)
+    line.renderOrder = 8
+    return { line, geometry, material }
+  }, [hasLeader, dx, dy, dz])
+  useEffect(() => () => {
+    if (!leader) return
+    leader.geometry.dispose()
+    leader.material.dispose()
+  }, [leader])
+
+  if (!annotation.visible) return null
+  return (
+    <group position={v3(resolved.position)}>
+      <sprite
+        scale={[label.width, label.height, 1]}
+        renderOrder={10}
+        onClick={(e) => { e.stopPropagation(); onSelect(e) }}
+        onPointerDown={(e) => {
+          e.stopPropagation()
+          startDrag({ target: 'annotation', cabinetId: cabinet.id, partId: annotation.id, original: resolved.position, originalRotation: 0 }, e as unknown as { clientX: number; clientY: number })
+        }}
+      >
+        <spriteMaterial map={label.texture} transparent depthTest={false} depthWrite={false} toneMapped={false} fog={false} />
+      </sprite>
+      {leader && (
+        <>
+          <primitive object={leader.line} />
+          <mesh position={[mmToM(dx), mmToM(dy), mmToM(dz)]} raycast={() => null}>
+            <sphereGeometry args={[0.018, 8, 8]} />
+            <meshBasicMaterial color="#d98a1f" depthTest={false} toneMapped={false} />
+          </mesh>
+        </>
+      )}
+    </group>
+  )
+}
+
 function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, startDrag }: {
   cabinet: Cabinet
   materials: Material[]
@@ -510,6 +574,12 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
       {cabinet.hardware.map((h) => (
         <HardwareMesh key={h.id} cabinet={cabinet} hardware={h} materials={materials} wireframe={wireframe}
           selected={selection?.id === h.id} onSelect={onSelectPart('hardware', h.id)} startDrag={startDrag} />
+      ))}
+      {(cabinet.annotations ?? []).map((a) => (
+        <AnnotationLabel key={a.id} cabinet={cabinet} annotation={a}
+          selected={selection?.kind === 'annotation' && selection.id === a.id}
+          onSelect={(e) => { e.stopPropagation(); selectCabinet(cabinet.id); selectPart({ kind: 'annotation', id: a.id }) }}
+          startDrag={startDrag} />
       ))}
     </group>
   )
@@ -552,7 +622,7 @@ export function View3D() {
         <Scene />
       </Canvas>
       <div className="viewport-badge">3D 实时视图</div>
-      <div className="viewport-help">左键旋转 · 滚轮缩放 · 右键平移 · 点击选择零件</div>
+      <div className="viewport-help">左键旋转 · 滚轮缩放 · 右键平移 · 点击选择零件 / 文字说明</div>
     </div>
   )
 }

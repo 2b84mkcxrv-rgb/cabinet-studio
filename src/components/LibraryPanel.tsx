@@ -1,10 +1,11 @@
 import { useRef, useState } from 'react'
-import { Box, Layers, DoorOpen, PanelTop, Wrench, Palette, Plus, Upload, Cat, Castle, Grip, Minus } from 'lucide-react'
+import { Box, Layers, DoorOpen, PanelTop, Wrench, Palette, Plus, Upload, Cat, Castle, Grip, Minus, MessageSquarePlus, Type } from 'lucide-react'
 import { uid } from '../data/factory'
+import { describeAnnotationTarget } from '../engine/annotations'
 import { CATALOG, CAT_HARDWARE, DOOR_TYPES, DRAWER_TYPES, HARDWARE_CATALOG, METAL_HARDWARE, SHAPES } from '../data/catalog'
 import { useStore } from '../store/useStore'
 
-type Tab = 'cab' | 'shape' | 'panel' | 'door' | 'drawer' | 'hardware' | 'metal' | 'cat' | 'material'
+type Tab = 'cab' | 'shape' | 'panel' | 'door' | 'drawer' | 'hardware' | 'metal' | 'cat' | 'note' | 'material'
 
 const TABS: Array<{ id: Tab; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: 'cab', name: '柜体', icon: Box },
@@ -15,7 +16,16 @@ const TABS: Array<{ id: Tab; name: string; icon: React.ComponentType<{ size?: nu
   { id: 'hardware', name: '五金', icon: Wrench },
   { id: 'metal', name: '金属架', icon: Grip },
   { id: 'cat', name: '猫具', icon: Cat },
+  { id: 'note', name: '标注', icon: MessageSquarePlus },
   { id: 'material', name: '材质', icon: Palette },
+]
+
+const NOTE_TEMPLATES: Array<{ title: string; items: string[] }> = [
+  { title: '衣柜 / 收纳', items: ['长衣区 · 挂大衣、风衣', '短衣区 · 挂衬衫、外套', '叠放区 · 毛衣、T 恤', '被褥区 · 换季被褥', '抽屉收纳 · 内衣袜子', '包包 / 配饰', '换季收纳'] },
+  { title: '厨房 / 卫浴', items: ['调味拉篮', '碗碟收纳', '水槽柜 · 净水器', '小家电区 · 预留插座', '清洁用品'] },
+  { title: '书柜 / 展示', items: ['书籍区', '展示品 · 摆件', '文件收纳', '杂物收纳'] },
+  { title: '猫具', items: ['猫窝 / 休息区', '攀爬区 · 剑麻柱', '磨爪区', '喂食 / 饮水区'] },
+  { title: '通用说明', items: ['常用物品', '重物放底层', '开门方向 · 朝左', '预留插座', '顶部留空 200mm'] },
 ]
 
 function Stepper({ label, value, min, max, step = 1, onChange }: {
@@ -39,7 +49,7 @@ export function LibraryPanel() {
   const project = useStore((s) => s.project)
   const cabinetId = useStore((s) => s.selectedCabinetId)
   const selection = useStore((s) => s.selection)
-  const { addCabinet, updateCabinet, addPanel, addHardware, updateDoor, updateDrawer, updatePanel, updateHardware, addMaterial } = useStore()
+  const { addCabinet, updateCabinet, addPanel, addHardware, updateDoor, updateDrawer, updatePanel, updateHardware, addMaterial, addAnnotation } = useStore()
 
   const uploadTexture = (file: File) => {
     const reader = new FileReader()
@@ -278,6 +288,40 @@ export function LibraryPanel() {
                 </button>
               ))}
             </div>
+          </div>
+        )}
+        {tab === 'note' && (
+          <div className="lib-list">
+            <div className="lib-hint">{cabinet ? '点击模板即可添加文字说明；在右侧修改文字，3D 中用「移动」工具可拖动位置' : '请先选择或添加一个柜体'}</div>
+            <button className="lib-item" disabled={!cabinet} onClick={() => cabinet && addAnnotation(cabinet.id)}>
+              <span className="lib-item-icon"><MessageSquarePlus size={16} /></span>
+              <span className="lib-item-main"><strong>空白文字说明</strong><small>独立放置，自由拖动</small></span>
+              <Plus size={14} className="lib-add" />
+            </button>
+            {(cabinet?.annotations ?? []).length > 0 && (
+              <div className="lib-group">
+                <div className="lib-group-title">当前柜体的文字说明（点选编辑）</div>
+                {cabinet!.annotations.map((a) => (
+                  <button key={a.id} className={`lib-item ${selection?.kind === 'annotation' && selection.id === a.id ? 'active' : ''}`}
+                    onClick={() => useStore.getState().selectPart({ kind: 'annotation', id: a.id })}>
+                    <span className="lib-item-icon"><Type size={14} /></span>
+                    <span className="lib-item-main"><strong>{a.text.trim() || '（未填写说明）'}</strong><small>{describeAnnotationTarget(cabinet!, a.target)}</small></span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {NOTE_TEMPLATES.map((group) => (
+              <div key={group.title} className="lib-group">
+                <div className="lib-group-title">{group.title}</div>
+                {group.items.map((text) => (
+                  <button key={text} className="lib-item" disabled={!cabinet} onClick={() => cabinet && addAnnotation(cabinet.id, { text })}>
+                    <span className="lib-item-icon"><Type size={15} /></span>
+                    <span className="lib-item-main"><strong>{text}</strong><small>常用说明模板</small></span>
+                    <Plus size={14} className="lib-add" />
+                  </button>
+                ))}
+              </div>
+            ))}
           </div>
         )}
         {tab === 'material' && (

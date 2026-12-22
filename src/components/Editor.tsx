@@ -33,6 +33,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
   if (!project) return null
   const cabinetCount = project.cabinets.length
   const panelCount = project.cabinets.reduce((n, c) => n + c.panels.length, 0)
+  const annotationCount = project.cabinets.reduce((n, c) => n + (c.annotations?.length ?? 0), 0)
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -55,6 +56,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
           else if (sel.kind === 'hardware') s.removeHardware(c.id, sel.id)
           else if (sel.kind === 'door') s.updateDoor(c.id, sel.id, { visible: false })
           else if (sel.kind === 'drawer') s.updateDrawer(c.id, sel.id, { visible: false })
+          else if (sel.kind === 'annotation') s.removeAnnotation(c.id, sel.id)
         } else if (s.selectedCabinetId) {
           const c = s.project?.cabinets.find((x) => x.id === s.selectedCabinetId)
           if (c && window.confirm(`确定删除柜体「${c.name}」？此操作可撤销。`)) s.removeCabinet(s.selectedCabinetId)
@@ -102,6 +104,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
           <div className="status-bar">
             <span>柜体 <strong>{cabinetCount}</strong></span>
             <span>板件 <strong>{panelCount}</strong></span>
+            <span>说明 <strong>{annotationCount}</strong></span>
             <span>单位 <strong>mm</strong></span>
             <span className="status-spacer" />
             <span className="kbd-hint">快捷键：<kbd>Ctrl+S</kbd> 保存 <kbd>Ctrl+Z</kbd> 撤销 <kbd>Ctrl+D</kbd> 复制 <kbd>Del</kbd> 删除</span>

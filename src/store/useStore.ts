@@ -1,13 +1,14 @@
 import { create } from 'zustand'
 import type {
-  Cabinet, Door, Drawer, Hardware, Panel, Project, ProjectMeta, ToolMode, ViewMode,
+  Annotation, AnnotationTarget, Cabinet, Door, Drawer, Hardware, Panel, Project, ProjectMeta, ToolMode, Vec3, ViewMode,
 } from '../types'
 import { calculateCabinet } from '../engine/calc'
+import { defaultAnnotationPlacement, findTargetCenter, normalizeAnnotations } from '../engine/annotations'
 import { createCabinet, createHardware, createProject, uid } from '../data/factory'
 import type { CatalogItem } from '../data/catalog'
 import { deleteProject, duplicateProject, listProjects, loadProject, saveProject } from '../db'
 
-type PartKind = 'panel' | 'door' | 'drawer' | 'hardware'
+type PartKind = 'panel' | 'door' | 'drawer' | 'hardware' | 'annotation'
 interface Selection { kind: PartKind; id: string }
 
 interface StudioState {
@@ -60,6 +61,11 @@ interface StudioState {
   updateHardware: (cabinetId: string, id: string, patch: Partial<Hardware>) => void
   removeHardware: (cabinetId: string, id: string) => void
 
+  /** 添加文字说明；不传 target 时为独立标注，传 target 时关联柜体或指定部件 */
+  addAnnotation: (cabinetId: string, options?: { text?: string; target?: AnnotationTarget }) => void
+  updateAnnotation: (cabinetId: string, id: string, patch: Partial<Annotation>) => void
+  removeAnnotation: (cabinetId: string, id: string) => void
+
   setSettings: (patch: Partial<Project['settings']>) => void
   addMaterial: (material: Project['materials'][number]) => void
   setAISettings: (patch: Partial<Project['ai']>) => void
@@ -68,6 +74,8 @@ interface StudioState {
   /** 拖动中：直接替换字段，不深拷贝、不入历史、不自动保存 */
   liveUpdateCabinet: (id: string, patch: Partial<Cabinet>) => void
   liveUpdatePart: (cabinetId: string, kind: 'panel' | 'hardware', id: string, patch: Partial<Panel> | Partial<Hardware>) => void
+  /** 拖动标注：传入柜体局部坐标的绝对位置，内部换算为「相对关联部件的偏移」或独立坐标 */
+  liveUpdateAnnotation: (cabinetId: string, id: string, absolute: Vec3) => void
   /** 拖动结束：触发自动保存 */
   commitDrag: () => void
   undo: () => void
@@ -113,6 +121,11 @@ function mutate(
   scheduleAutosave(get, set)
 }
 
+/** 兼容旧版本工程（无 annotations 字段） */
+function normalizeProject(p: Project): Project {
+  return { ...p, cabinets: p.cabinets.map((c) => ({ ...c, annotations: normalizeAnnotations(c) })) }
+}
+
 export const useStore = create<StudioState>((set, get) => ({
   project: null,
   meta: [],
@@ -134,7 +147,10 @@ export const useStore = create<StudioState>((set, get) => ({
     const lastId = localStorage.getItem('cabinet-studio-last')
     if (lastId && meta.some((m) => m.id === lastId)) {
       const p = await loadProject(lastId)
-      if (p) set({ project: p, selectedCabinetId: p.cabinets[0]?.id ?? null })
+      if (p) {
+        const project = normalizeProject(p)
+        set({ project, selectedCabinetId: project.cabinets[0]?.id ?? null })
+      }
     }
   },
   newProject: (name = '未命名工程') => {
@@ -151,8 +167,9 @@ export const useStore = create<StudioState>((set, get) => ({
     set({ project: null, selectedCabinetId: null, selection: null, history: [], future: [] })
   },
   openProject: async (id) => {
-    const p = await loadProject(id)
-    if (p) {
+    const loaded = await loadProject(id)
+    if (loaded) {
+      const p = normalizeProject(loaded)
       localStorage.setItem('cabinet-studio-last', id)
       set({ project: p, selectedCabinetId: p.cabinets[0]?.id ?? null, selection: null, history: [], future: [], view: '3d' })
     }
@@ -196,6 +213,8 @@ export const useStore = create<StudioState>((set, get) => ({
         ai: data.ai ?? { endpoint: '', model: '', apiKey: '', enabled: false },
       }
       project.cabinets = project.cabinets.map(calculateCabinet)
+      const normalized = normalizeProject(project)
+      project.cabinets = normalized.cabinets
       localStorage.setItem('cabinet-studio-last', project.id)
       set({ project, selectedCabinetId: project.cabinets[0]?.id ?? null, selection: null, history: [], future: [] })
       scheduleAutosave(get, set)
@@ -235,7 +254,21 @@ export const useStore = create<StudioState>((set, get) => ({
     copy.panels = copy.panels.map((p) => ({ ...p, id: p.id.replace(source.id, copy.id), groupId: p.groupId?.replace(source.id, copy.id) }))
     copy.doors = copy.doors.map((p) => ({ ...p, id: p.id.replace(source.id, copy.id) }))
     copy.drawers = copy.drawers.map((p) => ({ ...p, id: p.id.replace(source.id, copy.id) }))
-    copy.hardware = copy.hardware.map((p) => ({ ...p, id: uid() }))
+    const hwMap = new Map<string, string>()
+    copy.hardware = copy.hardware.map((p) => { const nid = uid(); hwMap.set(p.id, nid); return { ...p, id: nid } })
+    // 文字说明随柜体复制，关联的部件 id 同步重映射
+    copy.annotations = (source.annotations ?? []).map((a) => {
+      let target = a.target
+      if (target && target.kind !== 'cabinet' && target.id) {
+        if (target.kind === 'hardware') {
+          const mapped = hwMap.get(target.id)
+          target = mapped ? { kind: 'hardware', id: mapped } : { kind: 'cabinet' }
+        } else {
+          target = { ...target, id: target.id.replace(source.id, copy.id) }
+        }
+      }
+      return { ...a, id: uid(), target, position: [...a.position] as Vec3 }
+    })
     mutate(get, set, (p) => ({ ...p, cabinets: [...p.cabinets, copy] }), { recalc: false })
     set({ selectedCabinetId: copy.id })
   },
@@ -320,6 +353,39 @@ export const useStore = create<StudioState>((set, get) => ({
     if (get().selection?.id === id) set({ selection: null })
   },
 
+  addAnnotation: (cabinetId, options = {}) => {
+    const cabinet = get().project?.cabinets.find((c) => c.id === cabinetId)
+    if (!cabinet) return
+    const id = uid()
+    const annotation: Annotation = {
+      id,
+      text: options.text ?? '',
+      target: options.target,
+      position: defaultAnnotationPlacement(cabinet, cabinet.annotations ?? [], options.target),
+      visible: true,
+    }
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, annotations: [...(c.annotations ?? []), annotation] } : c),
+    }), { recalc: false })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'annotation', id } })
+  },
+  updateAnnotation: (cabinetId, id, patch) => mutate(get, set, (p) => ({
+    ...p,
+    cabinets: p.cabinets.map((c) => c.id === cabinetId
+      ? { ...c, annotations: (c.annotations ?? []).map((a) => a.id === id ? { ...a, ...patch } : a) }
+      : c),
+  }), { recalc: false }),
+  removeAnnotation: (cabinetId, id) => {
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => c.id === cabinetId
+        ? { ...c, annotations: (c.annotations ?? []).filter((a) => a.id !== id) }
+        : c),
+    }), { recalc: false })
+    if (get().selection?.id === id) set({ selection: null })
+  },
+
   setSettings: (patch) => mutate(get, set, (p) => ({ ...p, settings: { ...p.settings, ...patch } })),
   addMaterial: (material) => mutate(get, set, (p) => ({ ...p, materials: [...p.materials, material] }), { recalc: false }),
   setAISettings: (patch) => mutate(get, set, (p) => ({ ...p, ai: { ...p.ai, ...patch } }), { recalc: false }),
@@ -341,6 +407,26 @@ export const useStore = create<StudioState>((set, get) => ({
           if (c.id !== cabinetId) return c
           if (kind === 'panel') return { ...c, panels: c.panels.map((p) => p.id === id ? { ...p, ...patch } as Panel : p) }
           return { ...c, hardware: c.hardware.map((p) => p.id === id ? { ...p, ...patch } as Hardware : p) }
+        }),
+      },
+    }
+  }),
+  liveUpdateAnnotation: (cabinetId, id, absolute) => set((s) => {
+    if (!s.project) return {}
+    return {
+      project: {
+        ...s.project,
+        cabinets: s.project.cabinets.map((c) => {
+          if (c.id !== cabinetId) return c
+          const annotations = (c.annotations ?? []).map((a) => {
+            if (a.id !== id) return a
+            const anchor = findTargetCenter(c, a.target)
+            const position: Vec3 = anchor
+              ? [absolute[0] - anchor[0], absolute[1] - anchor[1], absolute[2] - anchor[2]]
+              : [absolute[0], absolute[1], absolute[2]]
+            return { ...a, position }
+          })
+          return { ...c, annotations }
         }),
       },
     }

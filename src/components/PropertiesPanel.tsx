@@ -1,10 +1,11 @@
 import { useState } from 'react'
-import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw } from 'lucide-react'
+import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink } from 'lucide-react'
 import { RULES } from '../engine/calc'
 import { DOOR_TYPES, SHAPES } from '../data/catalog'
 import { addVertex, removeVertex } from '../engine/geometry'
+import { describeAnnotationTarget, resolveAnnotation } from '../engine/annotations'
 import { useStore } from '../store/useStore'
-import type { Cabinet, Door, Drawer, Hardware, Panel } from '../types'
+import type { Annotation, Cabinet, Door, Drawer, Hardware, Panel } from '../types'
 
 const STRUCT_PARAM_LABELS: Record<string, string> = {
   levels: '层数', postSize: '柱径', platformSize: '跳台尺寸', house: '猫窝 / 城堡屋',
@@ -52,7 +53,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   const measuring = useStore((s) => s.measuring)
   const {
     updateCabinet, updatePanel, updateDoor, updateDrawer, updateHardware, removePanel, removeHardware,
-    toggleDoor, toggleDrawer,
+    toggleDoor, toggleDrawer, addAnnotation, updateAnnotation, removeAnnotation, selectPart,
   } = useStore()
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
 
@@ -68,6 +69,8 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   const door = selection?.kind === 'door' ? cabinet.doors.find((p) => p.id === selection.id) : undefined
   const drawer = selection?.kind === 'drawer' ? cabinet.drawers.find((p) => p.id === selection.id) : undefined
   const hardware = selection?.kind === 'hardware' ? cabinet.hardware.find((p) => p.id === selection.id) : undefined
+  const annotations = cabinet.annotations ?? []
+  const annotation = selection?.kind === 'annotation' ? annotations.find((a) => a.id === selection.id) : undefined
 
   const setParam = (key: string, value: number) => updateCabinet(cabinet.id, { shapeParams: { ...cabinet.shapeParams, [key]: value } })
   const setStructParam = (key: string, value: number | string) => {
@@ -93,6 +96,30 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
             <NumberField label="层板数量" value={cabinet.shelfCount} step={1} min={0} suffix="块" onChange={(v) => updateCabinet(cabinet.id, { shelfCount: Math.round(v) })} />
             <NumberField label="竖隔板" value={cabinet.dividerCount} step={1} min={0} suffix="块" onChange={(v) => updateCabinet(cabinet.id, { dividerCount: Math.round(v) })} />
             <NumberField label="抽屉数量" value={cabinet.drawerCount} step={1} min={0} suffix="个" onChange={(v) => updateCabinet(cabinet.id, { drawerCount: Math.round(v) })} />
+          </div>
+        </Section>
+
+        <Section title={`文字说明（${annotations.length}）`}>
+          {annotations.length === 0 && (
+            <div className="field-note">给柜体或某个部件添加文字说明，例如「长衣区」「叠放区」「调味拉篮」。说明会显示在 3D 视图、各 2D 图纸以及导出的图片 / PDF 中。</div>
+          )}
+          {annotations.length > 0 && (
+            <div className="annotation-list">
+              {annotations.map((a) => (
+                <button key={a.id} className={`annotation-item ${selection?.kind === 'annotation' && selection.id === a.id ? 'active' : ''}`}
+                  onClick={() => selectPart({ kind: 'annotation', id: a.id })}>
+                  <Type size={13} />
+                  <span className="annotation-item-text">
+                    <strong>{a.text.trim() || '（未填写说明）'}</strong>
+                    <small>{describeAnnotationTarget(cabinet, a.target)}{a.visible ? '' : ' · 已隐藏'}</small>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="button-row">
+            <button className="btn outline small" onClick={() => addAnnotation(cabinet.id)}><MessageSquarePlus size={13} /> 新增文字说明</button>
+            <button className="btn ghost small" onClick={() => addAnnotation(cabinet.id, { target: { kind: 'cabinet' } })}>关联整个柜体</button>
           </div>
         </Section>
 
@@ -164,6 +191,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
         {door && <DoorProps cabinet={cabinet} door={door} update={updateDoor} toggle={() => toggleDoor(cabinet.id, door.id)} />}
         {drawer && <DrawerProps cabinet={cabinet} drawer={drawer} update={updateDrawer} toggle={() => toggleDrawer(cabinet.id, drawer.id)} />}
         {hardware && <HardwareProps cabinet={cabinet} hardware={hardware} update={updateHardware} remove={removeHardware} />}
+        {annotation && <AnnotationProps cabinet={cabinet} annotation={annotation} update={updateAnnotation} remove={removeAnnotation} />}
 
         {measuring && (
           <Section title="测量结果">
@@ -213,7 +241,10 @@ function PanelProps({ cabinet, panel, update, remove }: {
         <label><input type="checkbox" checked={panel.locked} onChange={(e) => update(cabinet.id, panel.id, { locked: e.target.checked })} /> 锁定尺寸</label>
       </div>
       {panel.trace && <div className="trace-box"><Ruler size={13} /><span>{panel.trace.expression}</span><small>规则：{panel.trace.ruleId}</small></div>}
-      <button className="btn danger small full" onClick={() => remove(cabinet.id, panel.id)}>删除该板件</button>
+      <div className="prop-actions">
+        <button className="btn outline small full" onClick={() => useStore.getState().addAnnotation(cabinet.id, { target: { kind: 'panel', id: panel.id } })}><MessageSquarePlus size={13} /> 为此板件添加文字说明</button>
+        <button className="btn danger small full" onClick={() => remove(cabinet.id, panel.id)}>删除该板件</button>
+      </div>
     </Section>
   )
 }
@@ -240,6 +271,9 @@ function DoorProps({ cabinet, door, update, toggle }: {
         <button className="btn primary small" onClick={toggle}><RotateCw size={13} /> {door.isOpen ? '关闭门板' : '打开门板'}</button>
         <label className="checkbox-inline"><input type="checkbox" checked={door.visible} onChange={(e) => update(cabinet.id, door.id, { visible: e.target.checked })} /> 显示</label>
       </div>
+      <div className="prop-actions">
+        <button className="btn outline small full" onClick={() => useStore.getState().addAnnotation(cabinet.id, { target: { kind: 'door', id: door.id } })}><MessageSquarePlus size={13} /> 为此门板添加文字说明</button>
+      </div>
     </Section>
   )
 }
@@ -260,6 +294,9 @@ function DrawerProps({ cabinet, drawer, update, toggle }: {
         <label><input type="checkbox" checked={drawer.visible} onChange={(e) => update(cabinet.id, drawer.id, { visible: e.target.checked })} /> 显示</label>
       </div>
       <button className="btn primary small full" onClick={toggle}><RotateCw size={13} /> {drawer.extension > 0 ? '收回抽屉' : '拉出抽屉'}</button>
+      <div className="prop-actions">
+        <button className="btn outline small full" onClick={() => useStore.getState().addAnnotation(cabinet.id, { target: { kind: 'drawer', id: drawer.id } })}><MessageSquarePlus size={13} /> 为此抽屉添加文字说明</button>
+      </div>
     </Section>
   )
 }
@@ -283,7 +320,46 @@ function HardwareProps({ cabinet, hardware, update, remove }: {
         <NumberField label="Y" value={hardware.position[1]} onChange={(v) => update(cabinet.id, hardware.id, { position: [hardware.position[0], v, hardware.position[2]] })} />
         <NumberField label="Z" value={hardware.position[2]} onChange={(v) => update(cabinet.id, hardware.id, { position: [hardware.position[0], hardware.position[1], v] })} />
       </div>
-      <button className="btn danger small full" onClick={() => remove(cabinet.id, hardware.id)}>删除该五金</button>
+      <div className="prop-actions">
+        <button className="btn outline small full" onClick={() => useStore.getState().addAnnotation(cabinet.id, { target: { kind: 'hardware', id: hardware.id } })}><MessageSquarePlus size={13} /> 为此五金添加文字说明</button>
+        <button className="btn danger small full" onClick={() => remove(cabinet.id, hardware.id)}>删除该五金</button>
+      </div>
+    </Section>
+  )
+}
+
+function AnnotationProps({ cabinet, annotation, update, remove }: {
+  cabinet: Cabinet; annotation: Annotation
+  update: (c: string, id: string, patch: Partial<Annotation>) => void
+  remove: (c: string, id: string) => void
+}) {
+  const attachedToPart = !!annotation.target && annotation.target.kind !== 'cabinet'
+  const detach = () => {
+    const { position } = resolveAnnotation(cabinet, annotation)
+    update(cabinet.id, annotation.id, { target: undefined, position })
+  }
+  return (
+    <Section title="选中文字说明">
+      <label className="field"><span>说明内容（可换行，最多显示 6 行）</span>
+        <textarea className="annotation-input" rows={3} autoFocus value={annotation.text}
+          placeholder={'例如：长衣区 · 挂大衣、风衣\n高度 1400mm'}
+          onChange={(e) => update(cabinet.id, annotation.id, { text: e.target.value })} />
+      </label>
+      <div className="field-note">显示在 3D 视图、各 2D 图纸以及导出的图片 / PDF 中。关联：{describeAnnotationTarget(cabinet, annotation.target)}</div>
+      {attachedToPart && (
+        <button className="btn ghost small full" onClick={detach}><Unlink size={13} /> 解除部件关联（改为独立标注）</button>
+      )}
+      <div className="field-grid">
+        <NumberField label={annotation.target ? 'X 偏移' : 'X 坐标'} value={annotation.position[0]} onChange={(v) => update(cabinet.id, annotation.id, { position: [v, annotation.position[1], annotation.position[2]] })} />
+        <NumberField label={annotation.target ? 'Y 偏移' : 'Y 坐标'} value={annotation.position[1]} onChange={(v) => update(cabinet.id, annotation.id, { position: [annotation.position[0], v, annotation.position[2]] })} />
+        <NumberField label={annotation.target ? 'Z 偏移' : 'Z 坐标'} value={annotation.position[2]} onChange={(v) => update(cabinet.id, annotation.id, { position: [annotation.position[0], annotation.position[1], v] })} />
+      </div>
+      <div className="toggle-row">
+        <label><input type="checkbox" checked={annotation.visible} onChange={(e) => update(cabinet.id, annotation.id, { visible: e.target.checked })} /> 显示说明</label>
+      </div>
+      <div className="prop-actions">
+        <button className="btn danger small full" onClick={() => remove(cabinet.id, annotation.id)}>删除该说明</button>
+      </div>
     </Section>
   )
 }

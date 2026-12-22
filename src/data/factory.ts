@@ -111,6 +111,7 @@ export function createCabinet(item: CatalogItem, settings: ProjectSettings = DEF
     panels: [],
     doors: [],
     drawers: [],
+    annotations: [],
     hardware: item.hardware.map((type) => createHardware(type, {
       id: 'temp', name: item.name, category: item.category, shape: item.shape,
       width: item.width, height: item.height, depth: item.depth, outline: [], shapeParams: {},
@@ -118,7 +119,7 @@ export function createCabinet(item: CatalogItem, settings: ProjectSettings = DEF
       backThickness: settings.backThickness, doorThickness: settings.doorThickness,
       doorGap: settings.doorGap, toeKickHeight: settings.toeKickHeight,
       shelfCount: item.shelfCount, dividerCount: item.dividerCount, drawerCount: item.drawerCount,
-      ruleId: item.ruleId, materialId: item.materialId, panels: [], doors: [], drawers: [], hardware: [],
+      ruleId: item.ruleId, materialId: item.materialId, panels: [], doors: [], drawers: [], hardware: [], annotations: [],
       visible: true, locked: false,
     })),
     visible: true,

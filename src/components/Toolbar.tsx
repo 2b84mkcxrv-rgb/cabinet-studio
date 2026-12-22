@@ -1,6 +1,6 @@
 import {
   ArrowLeft, Save, Undo2, Redo2, Copy, Trash2, Move3d, Rotate3d, Ruler,
-  Download, Box, Home, Eye, EyeOff, Grid3x3,
+  Download, Box, Home, Eye, EyeOff, Grid3x3, MessageSquarePlus,
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
 
@@ -12,7 +12,17 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
   const measuring = useStore((s) => s.measuring)
   const selectedCabinetId = useStore((s) => s.selectedCabinetId)
   const selection = useStore((s) => s.selection)
-  const { newProject, saveNow, undo, redo, duplicateCabinet, removeCabinet, setTool, toggleDoors, toggleMeasuring, renameProject } = useStore()
+  const { newProject, saveNow, undo, redo, duplicateCabinet, removeCabinet, setTool, toggleDoors, toggleMeasuring, renameProject, addAnnotation } = useStore()
+
+  const onAddNote = () => {
+    const cabinetId = selectedCabinetId ?? project?.cabinets[0]?.id
+    if (!cabinetId) {
+      useStore.getState().showToast('请先从首页或左侧组件库添加一个柜体')
+      setTimeout(() => useStore.getState().showToast(null), 2500)
+      return
+    }
+    addAnnotation(cabinetId)
+  }
 
   const onDelete = () => {
     if (selection) {
@@ -22,6 +32,7 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
       if (selection.kind === 'hardware') useStore.getState().removeHardware(c.id, selection.id)
       if (selection.kind === 'door') useStore.getState().updateDoor(c.id, selection.id, { visible: false })
       if (selection.kind === 'drawer') useStore.getState().updateDrawer(c.id, selection.id, { visible: false })
+      if (selection.kind === 'annotation') useStore.getState().removeAnnotation(c.id, selection.id)
     } else if (selectedCabinetId) {
       const c = project?.cabinets.find((x) => x.id === selectedCabinetId)
       if (c && window.confirm(`确定删除柜体「${c.name}」？此操作可撤销。`)) removeCabinet(selectedCabinetId)
@@ -48,6 +59,7 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
         <div className="toolbar-divider" />
         <button className={`tool-btn ${tool === 'move' ? 'active' : ''}`} onClick={() => setTool(tool === 'move' ? 'select' : 'move')}><Move3d size={16} /> 移动</button>
         <button className={`tool-btn ${tool === 'rotate' ? 'active' : ''}`} onClick={() => setTool(tool === 'rotate' ? 'select' : 'rotate')}><Rotate3d size={16} /> 旋转</button>
+        <button className="tool-btn" onClick={onAddNote} title="添加文字说明"><MessageSquarePlus size={16} /> 标注</button>
         <button className={`icon-btn ${measuring ? 'active' : ''}`} onClick={toggleMeasuring} title="测量"><Ruler size={17} /></button>
         <button className={`icon-btn ${showDoors ? 'active' : ''}`} onClick={toggleDoors} title={showDoors ? '隐藏门板' : '显示门板'}>{showDoors ? <Eye size={17} /> : <EyeOff size={17} />}</button>
       </div>

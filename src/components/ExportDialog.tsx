@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { X, Image, FileText, FileJson, Table2, Download, Loader2 } from 'lucide-react'
 import type { ViewMode } from '../types'
 import {
-  capture2D, capture3D, downloadDataUrl, exportHardwareCSV, exportJSON, exportPDF, exportPanelCSV,
+  capture2D, capture3D, downloadDataUrl, exportAnnotationCSV, exportHardwareCSV, exportJSON, exportPDF, exportPanelCSV,
 } from '../utils/exporters'
 import { useStore } from '../store/useStore'
 
@@ -79,6 +79,7 @@ export function ExportDialog({ onClose }: { onClose: () => void }) {
             <div className="export-grid">
               <button className="export-card" onClick={() => exportPanelCSV(project)}><Download size={16} /><strong>板件尺寸清单</strong><span>CSV · 含宽高深厚数量</span></button>
               <button className="export-card" onClick={() => exportHardwareCSV(project)}><Download size={16} /><strong>五金清单</strong><span>CSV · 含规格与数量</span></button>
+              <button className="export-card" onClick={() => exportAnnotationCSV(project)}><Download size={16} /><strong>文字说明清单</strong><span>CSV · 说明内容与关联部件</span></button>
             </div>
           </div>
           <div className="export-group">

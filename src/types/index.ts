@@ -198,6 +198,28 @@ export interface StructureSpec {
   params: Record<string, number | string>
 }
 
+export type AnnotationTargetKind = 'cabinet' | 'panel' | 'door' | 'drawer' | 'hardware'
+
+/** 文字说明关联的部件。kind='cabinet' 表示整个柜体 */
+export interface AnnotationTarget {
+  kind: AnnotationTargetKind
+  /** 部件 id；kind='cabinet' 时为空 */
+  id?: string
+}
+
+/**
+ * 柜体上的文字说明 / 标注。
+ * - 关联了部件时：position 是相对该部件中心的偏移(mm)，部件移动或改尺寸时标注会跟随；
+ * - 未关联部件时：position 是柜体局部坐标(mm)。
+ */
+export interface Annotation {
+  id: string
+  text: string
+  target?: AnnotationTarget
+  position: Vec3
+  visible: boolean
+}
+
 export interface CabinetRule {
   id: string
   name: string
@@ -237,6 +259,8 @@ export interface Cabinet {
   doors: Door[]
   drawers: Drawer[]
   hardware: Hardware[]
+  /** 文字说明 / 标注，用于说明各部分名称或用途 */
+  annotations: Annotation[]
   visible: boolean
   locked: boolean
 }

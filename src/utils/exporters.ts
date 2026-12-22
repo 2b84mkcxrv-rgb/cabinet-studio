@@ -1,6 +1,7 @@
 import { jsPDF } from 'jspdf'
 import type { Project, ViewMode } from '../types'
 import { hardwareList, panelCutList } from '../engine/calc'
+import { describeAnnotationTarget } from '../engine/annotations'
 
 export function downloadBlob(data: Blob | string, filename: string, type = 'application/json') {
   const blob = typeof data === 'string' ? new Blob([data], { type }) : data
@@ -35,6 +36,28 @@ export function exportHardwareCSV(project: Project) {
   const lines = [['柜体', '名称', '类型', '规格', '数量'].join(',')]
   for (const r of rows) lines.push([r.cabinet, r.name, r.type, r.size, r.quantity].map(csvCell).join(','))
   downloadBlob('\ufeff' + lines.join('\n'), `${project.name}-五金清单.csv`, 'text/csv;charset=utf-8')
+}
+
+/** 汇总全部文字说明（用于 CSV / PDF 清单） */
+export function annotationList(project: Project) {
+  const rows: Array<{ cabinet: string; text: string; target: string }> = []
+  for (const c of project.cabinets) {
+    for (const a of c.annotations ?? []) {
+      rows.push({
+        cabinet: c.name,
+        text: a.text.trim() ? a.text.trim() : '（未填写）',
+        target: describeAnnotationTarget(c, a.target),
+      })
+    }
+  }
+  return rows
+}
+
+export function exportAnnotationCSV(project: Project) {
+  const rows = annotationList(project)
+  const lines = [['柜体', '文字说明', '关联对象'].join(',')]
+  for (const r of rows) lines.push([r.cabinet, r.text, r.target].map(csvCell).join(','))
+  downloadBlob('\ufeff' + lines.join('\n'), `${project.name}-文字说明.csv`, 'text/csv;charset=utf-8')
 }
 
 export function capture3D(): string | null {
@@ -120,7 +143,7 @@ export async function exportPDF(project: Project) {
     `创建时间：${new Date(project.createdAt).toLocaleString('zh-CN')}`,
     `更新时间：${new Date(project.updatedAt).toLocaleString('zh-CN')}`,
     `柜体数量：${project.cabinets.length}`,
-    ...project.cabinets.map((c) => `## ${c.name}：宽 ${c.width} × 高 ${c.height} × 深 ${c.depth} mm，板厚 ${c.boardThickness} mm，${c.panels.length} 块板件，${c.doors.length} 扇门，${c.drawers.length} 个抽屉`),
+    ...project.cabinets.map((c) => `## ${c.name}：宽 ${c.width} × 高 ${c.height} × 深 ${c.depth} mm，板厚 ${c.boardThickness} mm，${c.panels.length} 块板件，${c.doors.length} 扇门，${c.drawers.length} 个抽屉，${(c.annotations ?? []).length} 条文字说明`),
     '说明：本报告全部尺寸与图形均由本地工程数据实时计算生成。',
   ]
   await dataUrlToDoc(doc, drawTextCanvas(info), 10, 10, pageW - 20, Math.min(pageH - 20, ((info.length * 34 + 80) / 1400) * (pageW - 20)))
@@ -163,6 +186,16 @@ export async function exportPDF(project: Project) {
       ...hardware.map((r) => `${r.cabinet} | ${r.name} | ${r.type} | ${r.size} | ${r.quantity}`),
     ]
     await dataUrlToDoc(doc, drawTextCanvas(hwLines, 1600, 30), 10, 10, pageW - 20, Math.min(pageH - 20, ((hwLines.length * 30 + 80) / 1600) * (pageW - 20)))
+  }
+  const notes = annotationList(project)
+  if (notes.length) {
+    doc.addPage()
+    const noteLines = [
+      '## 文字说明清单',
+      '柜体 | 说明内容 | 关联对象',
+      ...notes.map((r) => `${r.cabinet} | ${r.text.replace(/\s*\n\s*/g, ' / ')} | ${r.target}`),
+    ]
+    await dataUrlToDoc(doc, drawTextCanvas(noteLines, 1600, 30), 10, 10, pageW - 20, Math.min(pageH - 20, ((noteLines.length * 30 + 80) / 1600) * (pageW - 20)))
   }
   doc.save(`${project.name}-工程图纸.pdf`)
 }
