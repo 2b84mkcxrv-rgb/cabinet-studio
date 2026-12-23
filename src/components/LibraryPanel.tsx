@@ -365,7 +365,7 @@ export function LibraryPanel() {
         )}
         {tab === 'material' && (
           <div className="lib-list">
-            <div className="lib-hint">{partSelected ? '点击色块应用到选中部件；整柜换色请先取消选中部件' : '未选中部件：点击色块应用到整个柜体（板件、门板、抽屉）；在右侧可继续调颜色与纹理'}</div>
+            <div className="lib-hint">{partSelected ? '点击色块应用到选中部件（不影响其他部件/柜体）；整柜换色请先取消选中部件' : '未选中部件：点击色块应用到整个柜体（板件、门板、抽屉，五金保持自身材质）；在右侧可继续调颜色与纹理，只影响当前目标'}</div>
             <button className="lib-item" onClick={() => textureRef.current?.click()}>
               <span className="lib-item-icon"><Upload size={16} /></span>
               <span className="lib-item-main"><strong>上传自定义纹理</strong><small>PNG / JPG 图片，上传后自动应用</small></span>

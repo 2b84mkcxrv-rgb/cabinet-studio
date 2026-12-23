@@ -140,8 +140,12 @@ export function View2D({ view }: Props) {
             const x = view === 'side' ? d.position[2] - w / 2 : d.position[0] - w / 2
             const y = c.height - (d.position[1] + d.size[1] / 2)
             const [rx, ry] = toSvg(sxp + x, syp + y)
+            const dm = findMaterial(project.materials, d.materialId)
+            // 实心门板不透明显示，保证 2D 颜色与所选颜色一致；玻璃门按材质透明度透出内部结构
+            const doorOpacity = dm.opacity < 1 ? Math.max(0.35, dm.opacity + 0.25) : 1
+            const isSel = selection?.kind === 'door' && selection.id === d.id
             return <g key={d.id} onClick={(e) => { e.stopPropagation(); selectCabinet(c.id); selectPart({ kind: 'door', id: d.id }) }}>
-              <rect x={rx} y={ry} width={w} height={d.size[1]} fill={findMaterial(project.materials, d.materialId).color} stroke="#2f7de1" strokeWidth={1} opacity={0.82} />
+              <rect x={rx} y={ry} width={w} height={d.size[1]} fill={dm.color} stroke={isSel ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88')} strokeWidth={isSel ? 2 : 1} opacity={doorOpacity} />
               <line x1={rx} y1={ry + d.size[1] / 2} x2={rx + w} y2={ry + d.size[1] / 2} stroke="#7c8794" strokeWidth="0.6" />
               <text x={rx + w / 2} y={ry + fs * 1.05} textAnchor="middle" fontSize={fs * 0.78} fill="#33506e">门{i + 1}</text>
             </g>

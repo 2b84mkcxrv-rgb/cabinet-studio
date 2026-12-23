@@ -212,7 +212,7 @@ function SpecialHardwareShape({ hardware, mat, selected }: { hardware: Hardware;
         <group>
           <mesh castShadow receiveShadow>
             <cylinderGeometry args={[mmToM(w / 2), mmToM(w / 2), mmToM(h), 14]} />
-            <meshStandardMaterial color="#d9c08a" roughness={1} />
+            <meshStandardMaterial {...mat} />
             {sel()}
           </mesh>
           {Array.from({ length: 5 }, (_, i) => (
@@ -263,7 +263,7 @@ function SpecialHardwareShape({ hardware, mat, selected }: { hardware: Hardware;
       return (
         <mesh rotation={[0, 0, Math.PI / 2]} castShadow>
           <cylinderGeometry args={[mmToM(d / 2), mmToM(d / 2), mmToM(w), 18, 1, true, 0, Math.PI]} />
-          <meshStandardMaterial color="#8c8375" roughness={1} side={THREE.DoubleSide} />
+          <meshStandardMaterial {...mat} />
           {sel()}
         </mesh>
       )
@@ -294,13 +294,13 @@ function SpecialHardwareShape({ hardware, mat, selected }: { hardware: Hardware;
         <group rotation={[-0.32, 0, 0]}>
           <mesh castShadow receiveShadow>
             <boxGeometry args={v3([w, h, d])} />
-            <meshStandardMaterial color="#d9c08a" roughness={1} />
+            <meshStandardMaterial {...mat} />
             {sel()}
           </mesh>
           {Array.from({ length: 6 }, (_, i) => (
             <mesh key={i} position={[0, mmToM(-h / 2 + (h * (i + 1)) / 7), mmToM(d / 2 + 1)]}>
               <boxGeometry args={v3([w - 12, 5, 3])} />
-              <meshStandardMaterial color="#ad8d5e" roughness={1} />
+              <meshStandardMaterial {...mat} />
             </mesh>
           ))}
         </group>
@@ -315,7 +315,7 @@ function SpecialHardwareShape({ hardware, mat, selected }: { hardware: Hardware;
           </mesh>
           <mesh position={[0, -mmToM(h), 0]} castShadow>
             <sphereGeometry args={[mmToM(Math.min(w, d) / 2), 14, 12]} />
-            <meshStandardMaterial color="#d9684f" roughness={0.7} />
+            <meshStandardMaterial {...mat} />
           </mesh>
         </group>
       )
@@ -333,7 +333,7 @@ function SpecialHardwareShape({ hardware, mat, selected }: { hardware: Hardware;
           {Array.from({ length: rungCount }, (_, i) => (
             <mesh key={i} position={[0, mmToM(-h / 2 + (h * (i + 1)) / (rungCount + 1)), 0]}>
               <boxGeometry args={v3([w, 20, 28])} />
-              <meshStandardMaterial color="#c9a878" roughness={0.85} />
+              <meshStandardMaterial {...mat} />
             </mesh>
           ))}
         </group>

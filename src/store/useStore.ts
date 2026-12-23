@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import type {
-  Annotation, AnnotationTarget, Cabinet, Door, Drawer, Hardware, Panel, Project, ProjectMeta, ToolMode, Vec3, ViewMode,
+  Annotation, AnnotationTarget, Cabinet, Door, Drawer, Hardware, Material, Panel, Project, ProjectMeta, ToolMode, Vec3, ViewMode,
 } from '../types'
+import { DEFAULT_MATERIALS } from '../data/materials'
 import { calculateCabinet } from '../engine/calc'
 import { defaultAnnotationPlacement, findTargetCenter, normalizeAnnotations } from '../engine/annotations'
 import { createCabinet, createHardware, createProject, uid } from '../data/factory'
@@ -75,6 +76,13 @@ interface StudioState {
   setSettings: (patch: Partial<Project['settings']>) => void
   addMaterial: (material: Project['materials'][number]) => void
   updateMaterial: (id: string, patch: Partial<Project['materials'][number]>) => void
+  /**
+   * 修改材质并按目标范围隔离：
+   * - 选中部件时只作用于该部件；未选中时作用于整个柜体的板件/门板/抽屉（五金保持自身材质）
+   * - 若材质是预设、或还被其他部件/柜体/五金共用，会自动复制出一份专属材质再改，避免误改其他结构
+   * - 返回是否新建了材质
+   */
+  editMaterial: (cabinetId: string, materialId: string, patch: Partial<Material>) => boolean
   /** 把材质应用到选中部件；未选中部件时应用到整个柜体（全部板件、门板、抽屉） */
   applyMaterial: (cabinetId: string, materialId: string) => void
   setAISettings: (patch: Partial<Project['ai']>) => void
@@ -463,6 +471,88 @@ export const useStore = create<StudioState>((set, get) => ({
     ...p,
     materials: p.materials.map((m) => (m.id === id ? { ...m, ...patch } : m)),
   }), { recalc: false }),
+  editMaterial: (cabinetId, materialId, patch) => {
+    const state = get()
+    const project = state.project
+    const cab = project?.cabinets.find((c) => c.id === cabinetId)
+    const base = project?.materials.find((m) => m.id === materialId)
+    if (!project || !cab || !base) return false
+    const sel = state.selection
+    const partSel = sel && sel.kind !== 'annotation' ? sel : null
+    const targetPart: { name: string } | undefined = partSel
+      ? (partSel.kind === 'panel' ? cab.panels.find((x) => x.id === partSel.id)
+        : partSel.kind === 'door' ? cab.doors.find((x) => x.id === partSel.id)
+          : partSel.kind === 'drawer' ? cab.drawers.find((x) => x.id === partSel.id)
+            : cab.hardware.find((x) => x.id === partSel.id))
+      : undefined
+    // 选中的部件已不存在（例如刚被删除）时不做任何修改，避免误判为整柜
+    if (partSel && !targetPart) return false
+
+    type Ref = { cabinetId: string; kind: 'cabinet' | 'panel' | 'door' | 'drawer' | 'hardware'; id: string; groupId?: string }
+    const refs: Ref[] = []
+    for (const c of project.cabinets) {
+      if (c.materialId === materialId) refs.push({ cabinetId: c.id, kind: 'cabinet', id: c.id })
+      for (const p of c.panels) if (p.materialId === materialId) refs.push({ cabinetId: c.id, kind: 'panel', id: p.id, groupId: p.groupId })
+      for (const d of c.doors) if (d.materialId === materialId) refs.push({ cabinetId: c.id, kind: 'door', id: d.id })
+      for (const d of c.drawers) if (d.materialId === materialId) refs.push({ cabinetId: c.id, kind: 'drawer', id: d.id })
+      for (const h of c.hardware) if (h.materialId === materialId) refs.push({ cabinetId: c.id, kind: 'hardware', id: h.id })
+    }
+    const inPartScope = (r: Ref) => {
+      if (!partSel || r.cabinetId !== cabinetId) return false
+      if (r.kind === partSel.kind && r.id === partSel.id) return true
+      return partSel.kind === 'drawer' && r.kind === 'panel' && r.id !== partSel.id && r.groupId === partSel.id
+    }
+    const inCabinetScope = (r: Ref) =>
+      r.cabinetId === cabinetId && (r.kind === 'cabinet' || r.kind === 'panel' || r.kind === 'door' || r.kind === 'drawer')
+    const isPreset = DEFAULT_MATERIALS.some((m) => m.id === base.id)
+    const owned = !isPreset && (partSel ? refs.length > 0 && refs.every(inPartScope) : refs.every(inCabinetScope))
+
+    if (owned) {
+      mutate(get, set, (p) => ({
+        ...p,
+        materials: p.materials.map((m) => (m.id === materialId ? { ...m, ...patch } : m)),
+        // 整柜模式下若有部件用了别的材质（如玻璃门），也统一改用当前材质，保证「整柜换色」改到全部结构
+        cabinets: partSel ? p.cabinets : p.cabinets.map((c) => (c.id === cabinetId ? {
+          ...c,
+          panels: c.panels.map((x) => (x.materialId === materialId ? x : { ...x, materialId })),
+          doors: c.doors.map((x) => (x.materialId === materialId ? x : { ...x, materialId })),
+          drawers: c.drawers.map((x) => (x.materialId === materialId ? x : { ...x, materialId })),
+        } : c)),
+      }), { recalc: false })
+      return false
+    }
+
+    // 复制出只属于当前目标的材质，不改动原材质（预设 / 其他部件 / 其他柜体保持原样）
+    const id = uid()
+    const scopeName = partSel ? targetPart!.name : cab.name
+    const name = patch.name?.trim() ? patch.name : `${base.name.split('·')[0]}·${scopeName}`
+    mutate(get, set, (p) => ({
+      ...p,
+      materials: [...p.materials, { ...base, ...patch, id, name }],
+      cabinets: p.cabinets.map((c) => {
+        if (c.id !== cabinetId) return c
+        if (partSel) {
+          if (partSel.kind === 'panel') return { ...c, panels: c.panels.map((x) => (x.id === partSel.id ? { ...x, materialId: id } : x)) }
+          if (partSel.kind === 'door') return { ...c, doors: c.doors.map((x) => (x.id === partSel.id ? { ...x, materialId: id } : x)) }
+          if (partSel.kind === 'drawer') return {
+            ...c,
+            drawers: c.drawers.map((x) => (x.id === partSel.id ? { ...x, materialId: id } : x)),
+            panels: c.panels.map((x) => (x.groupId === partSel.id ? { ...x, materialId: id } : x)),
+          }
+          return { ...c, hardware: c.hardware.map((x) => (x.id === partSel.id ? { ...x, materialId: id } : x)) }
+        }
+        // 整柜：全部板件、门板、抽屉统一换成新材质；五金与其他柜体不动
+        return {
+          ...c,
+          materialId: id,
+          panels: c.panels.map((x) => ({ ...x, materialId: id })),
+          doors: c.doors.map((x) => ({ ...x, materialId: id })),
+          drawers: c.drawers.map((x) => ({ ...x, materialId: id })),
+        }
+      }),
+    }), { recalc: false })
+    return true
+  },
   applyMaterial: (cabinetId, materialId) => {
     const sel = get().selection
     mutate(get, set, (p) => ({

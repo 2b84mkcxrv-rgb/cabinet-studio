@@ -247,6 +247,40 @@ function patternTexture(material: Material): THREE.CanvasTexture | undefined {
   return tex
 }
 
+/**
+ * 纯色 / 玻璃的贴图：始终让材质带一张贴图，这样在「纯色 ↔ 木纹 ↔ 布艺 ↔ 图片纹理」间切换时
+ * 着色器程序（是否采样贴图）保持不变，不会出现切到木纹/布艺后 3D 仍显示白色或旧纯色的问题。
+ */
+function solidTexture(color: string): THREE.CanvasTexture | undefined {
+  if (typeof document === 'undefined') return undefined
+  const key = `solid|${color}`
+  const cached = textureCache.get(key)
+  if (cached) return cached
+  const canvas = document.createElement('canvas')
+  canvas.width = 4
+  canvas.height = 4
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return undefined
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 4, 4)
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  textureCache.set(key, tex)
+  return tex
+}
+
+/** 每种材质对应的贴图：图片纹理 → 程序化纹理 → 纯色贴图 */
+export function surfaceTexture(material: Material): THREE.Texture | undefined {
+  if (material.type === 'texture') {
+    const custom = customTexture(material)
+    if (custom) return custom
+  } else if (material.type !== 'solid' && material.type !== 'glass') {
+    const pattern = patternTexture(material)
+    if (pattern) return pattern
+  }
+  return solidTexture(material.color)
+}
+
 export interface ThreeMaterialProps {
   color: string
   roughness: number
@@ -258,15 +292,26 @@ export interface ThreeMaterialProps {
   wireframe?: boolean
 }
 
+/**
+ * 材质在 3D 中的基色：
+ * 程序化纹理 / 图片纹理里已经画好了材质颜色，Three.js 会把「贴图颜色 × 基色」相乘，
+ * 若基色仍用材质颜色会让 3D 成品比色卡和 2D 图纸暗一大截（颜色会被平方），
+ * 所以有贴图时基色必须用白色，贴图颜色才能原样显示。
+ */
+export function baseColorFor(material: Pick<Material, 'color'>, hasMap: boolean): string {
+  return hasMap ? '#ffffff' : material.color
+}
+
 export function materialProps(material: Material | undefined, wireframe = false): ThreeMaterialProps {
   const m: Material = material ?? { id: 'fallback', name: '默认', color: '#cccccc', roughness: 0.6, metalness: 0, opacity: 1, type: 'solid' }
+  const map = surfaceTexture(m)
   return {
-    color: m.color,
+    color: baseColorFor(m, !!map),
     roughness: m.roughness,
     metalness: m.metalness,
     transparent: m.opacity < 1,
     opacity: m.opacity,
-    map: m.type === 'texture' ? customTexture(m) : patternTexture(m),
+    map,
     side: THREE.DoubleSide,
     wireframe,
   }

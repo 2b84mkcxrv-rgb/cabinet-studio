@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { COLOR_SWATCHES, DEFAULT_MATERIALS, MATERIAL_TYPE_LABELS, defaultSurface, needsSecondColor } from '../data/materials'
 import { hexToRgba, materialSwatchStyle, shadeColor, toColorInput } from './materialSwatch'
+import { baseColorFor } from './threeMaterials'
 import type { MaterialType } from '../types'
 
 describe('材质库与自定义颜色纹理工具', () => {
@@ -52,6 +53,11 @@ describe('材质库与自定义颜色纹理工具', () => {
     expect(solid.backgroundColor).toBe('#f2f0ea')
     const customTexture = materialSwatchStyle({ ...DEFAULT_MATERIALS[0], id: 't', type: 'texture', textureData: 'data:image/png;base64,xx' })
     expect(String(customTexture.backgroundImage)).toContain('data:image/png')
+  })
+
+  it('3D 材质带纹理贴图时基色为白色，避免颜色被重复相乘', () => {
+    expect(baseColorFor({ color: '#6b4a32' }, true)).toBe('#ffffff')
+    expect(baseColorFor({ color: '#6b4a32' }, false)).toBe('#6b4a32')
   })
 
   it('颜色工具能规范输入并调亮调暗', () => {

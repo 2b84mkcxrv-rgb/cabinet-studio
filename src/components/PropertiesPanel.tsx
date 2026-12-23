@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload } from 'lucide-react'
 import { RULES } from '../engine/calc'
 import { DOOR_TYPES, SHAPES } from '../data/catalog'
-import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, needsSecondColor } from '../data/materials'
+import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, defaultSurface, needsSecondColor } from '../data/materials'
 import { uid } from '../data/factory'
 import { addVertex, removeVertex } from '../engine/geometry'
 import { describeAnnotationTarget, resolveAnnotation } from '../engine/annotations'
@@ -81,7 +81,8 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
           : selection?.kind === 'hardware' ? cabinet.hardware.find((p) => p.id === selection.id)
             : undefined
   const targetMaterialId = materialPart?.materialId ?? cabinet.materialId
-  const materialTargetLabel = materialPart ? `选中部件 · ${materialPart.name}` : `整个柜体 · ${cabinet.name}`
+  const materialPartName = materialPart?.name
+  const materialTargetLabel = materialPart ? `选中部件 · ${materialPart.name}` : `整个柜体 · ${cabinet.name}（板件/门板/抽屉）`
 
   const setParam = (key: string, value: number) => updateCabinet(cabinet.id, { shapeParams: { ...cabinet.shapeParams, [key]: value } })
   const setStructParam = (key: string, value: number | string) => {
@@ -110,7 +111,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
           </div>
         </Section>
 
-        <MaterialSection cabinet={cabinet} materials={project.materials} materialId={targetMaterialId} targetLabel={materialTargetLabel} />
+        <MaterialSection cabinet={cabinet} materials={project.materials} materialId={targetMaterialId} targetLabel={materialTargetLabel} partName={materialPartName} />
 
         <Section title={`文字说明（${annotations.length}）`}>
           {annotations.length === 0 && (
@@ -235,35 +236,43 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   )
 }
 
-function MaterialSection({ cabinet, materials, materialId, targetLabel }: {
+function MaterialSection({ cabinet, materials, materialId, targetLabel, partName }: {
   cabinet: Cabinet
   materials: Material[]
   materialId: string
   targetLabel: string
+  partName?: string
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
-  const updateMaterial = useStore((s) => s.updateMaterial)
+  const editMaterial = useStore((s) => s.editMaterial)
   const applyMaterial = useStore((s) => s.applyMaterial)
   const addMaterial = useStore((s) => s.addMaterial)
   const toast = (msg: string) => {
     useStore.getState().showToast(msg)
-    setTimeout(() => useStore.getState().showToast(null), 2200)
+    setTimeout(() => useStore.getState().showToast(null), 2600)
   }
   const material = materials.find((m) => m.id === materialId) ?? materials[0]
   if (!material) return null
-  const update = (patch: Partial<Material>) => updateMaterial(material.id, patch)
+  const update = (patch: Partial<Material>) => {
+    const forked = editMaterial(cabinet.id, material.id, patch)
+    if (forked) {
+      toast(partName
+        ? `已为「${partName}」单独复制材质并修改，其他部件不变`
+        : `已为柜体「${cabinet.name}」单独复制材质并修改，其他柜体与五金不变`)
+    }
+  }
 
   const saveAsNew = () => {
     const id = uid()
     addMaterial({ ...material, id, name: `${material.name} 副本` })
     applyMaterial(cabinet.id, id)
-    toast('已另存为新材质并应用')
+    toast(partName ? `已另存并应用到「${partName}」` : '已另存并应用到整柜')
   }
 
   const changeType = (type: MaterialType) => {
-    const patch: Partial<Material> = { type }
+    // 切换纹理类型时同步该类型的默认质感，避免玻璃 → 木纹后仍保持半透明、金属却无金属感
+    const patch: Partial<Material> = { type, ...defaultSurface(type) }
     if (needsSecondColor(type) && !material.color2) patch.color2 = shadeColor(material.color, -0.28)
-    if (type === 'glass' && material.opacity >= 1) patch.opacity = 0.42
     update(patch)
   }
 
@@ -338,7 +347,11 @@ function MaterialSection({ cabinet, materials, materialId, targetLabel }: {
         <button type="button" className="btn outline small" onClick={() => fileRef.current?.click()}><Upload size={13} /> 上传纹理</button>
       </div>
       <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadTexture(f); e.target.value = '' }} />
-      <div className="field-note">修改会同步到所有使用「{material.name}」的部件；只想改当前部件时，先点「另存为新材质」。</div>
+      <div className="field-note">
+        {partName
+          ? `只改当前选中的「${partName}」：若它正与其他部件共用材质，会自动复制出一份专属材质再修改，其他部件、柜体和五金都不受影响。`
+          : `改颜色会应用到整个柜体「${cabinet.name}」的板件、门板与抽屉（五金保持自身材质）；若该材质还被其他柜体或五金使用，会自动复制一份，不会误改它们。`}
+      </div>
     </Section>
   )
 }
