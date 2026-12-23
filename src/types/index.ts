@@ -106,7 +106,9 @@ export type HardwareType =
   | 'catToy'
   | 'catLadder'
 
-export type MaterialType = 'solid' | 'wood' | 'glass' | 'texture'
+/** solid=纯色, wood=木纹, glass=玻璃, texture=上传图片纹理, fabric=布纹, leather=皮革, marble=大理石, metal=拉丝金属, rattan=藤编 */
+export type MaterialType =
+  | 'solid' | 'wood' | 'glass' | 'texture' | 'fabric' | 'leather' | 'marble' | 'metal' | 'rattan'
 
 export interface Material {
   id: string
@@ -261,6 +263,8 @@ export interface Cabinet {
   hardware: Hardware[]
   /** 文字说明 / 标注，用于说明各部分名称或用途 */
   annotations: Annotation[]
+  /** 用户手动删除的自动生成部件 id；重算尺寸/参数时不会重新出现 */
+  removedIds?: string[]
   visible: boolean
   locked: boolean
 }

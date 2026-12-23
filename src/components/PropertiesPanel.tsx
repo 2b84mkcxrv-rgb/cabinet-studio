@@ -1,11 +1,14 @@
-import { useState } from 'react'
-import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload } from 'lucide-react'
 import { RULES } from '../engine/calc'
 import { DOOR_TYPES, SHAPES } from '../data/catalog'
+import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, needsSecondColor } from '../data/materials'
+import { uid } from '../data/factory'
 import { addVertex, removeVertex } from '../engine/geometry'
 import { describeAnnotationTarget, resolveAnnotation } from '../engine/annotations'
+import { materialSwatchStyle, shadeColor, toColorInput } from '../utils/materialSwatch'
 import { useStore } from '../store/useStore'
-import type { Annotation, Cabinet, Door, Drawer, Hardware, Panel } from '../types'
+import type { Annotation, Cabinet, Door, Drawer, Hardware, Material, MaterialType, Panel } from '../types'
 
 const STRUCT_PARAM_LABELS: Record<string, string> = {
   levels: '层数', postSize: '柱径', platformSize: '跳台尺寸', house: '猫窝 / 城堡屋',
@@ -71,6 +74,14 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   const hardware = selection?.kind === 'hardware' ? cabinet.hardware.find((p) => p.id === selection.id) : undefined
   const annotations = cabinet.annotations ?? []
   const annotation = selection?.kind === 'annotation' ? annotations.find((a) => a.id === selection.id) : undefined
+  const materialPart: { name: string; materialId: string } | undefined =
+    selection?.kind === 'panel' ? cabinet.panels.find((p) => p.id === selection.id)
+      : selection?.kind === 'door' ? cabinet.doors.find((p) => p.id === selection.id)
+        : selection?.kind === 'drawer' ? cabinet.drawers.find((p) => p.id === selection.id)
+          : selection?.kind === 'hardware' ? cabinet.hardware.find((p) => p.id === selection.id)
+            : undefined
+  const targetMaterialId = materialPart?.materialId ?? cabinet.materialId
+  const materialTargetLabel = materialPart ? `选中部件 · ${materialPart.name}` : `整个柜体 · ${cabinet.name}`
 
   const setParam = (key: string, value: number) => updateCabinet(cabinet.id, { shapeParams: { ...cabinet.shapeParams, [key]: value } })
   const setStructParam = (key: string, value: number | string) => {
@@ -98,6 +109,8 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
             <NumberField label="抽屉数量" value={cabinet.drawerCount} step={1} min={0} suffix="个" onChange={(v) => updateCabinet(cabinet.id, { drawerCount: Math.round(v) })} />
           </div>
         </Section>
+
+        <MaterialSection cabinet={cabinet} materials={project.materials} materialId={targetMaterialId} targetLabel={materialTargetLabel} />
 
         <Section title={`文字说明（${annotations.length}）`}>
           {annotations.length === 0 && (
@@ -138,6 +151,13 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
           <div className="thickness-presets">
             {[9, 12, 15, 18, 25].map((t) => <button key={t} className={cabinet.boardThickness === t ? 'active' : ''} onClick={() => updateCabinet(cabinet.id, { boardThickness: t })}>{t}mm</button>)}
           </div>
+          {(cabinet.removedIds?.length ?? 0) > 0 && (
+            <div className="button-row">
+              <button className="btn outline small full" onClick={() => updateCabinet(cabinet.id, { removedIds: [] })}>
+                恢复已删除的自动部件（{cabinet.removedIds!.length}）
+              </button>
+            </div>
+          )}
         </Section>
 
         <Section title="异形参数" defaultOpen={false}>
@@ -212,6 +232,114 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
         </Section>
       </div>
     </aside>
+  )
+}
+
+function MaterialSection({ cabinet, materials, materialId, targetLabel }: {
+  cabinet: Cabinet
+  materials: Material[]
+  materialId: string
+  targetLabel: string
+}) {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const updateMaterial = useStore((s) => s.updateMaterial)
+  const applyMaterial = useStore((s) => s.applyMaterial)
+  const addMaterial = useStore((s) => s.addMaterial)
+  const toast = (msg: string) => {
+    useStore.getState().showToast(msg)
+    setTimeout(() => useStore.getState().showToast(null), 2200)
+  }
+  const material = materials.find((m) => m.id === materialId) ?? materials[0]
+  if (!material) return null
+  const update = (patch: Partial<Material>) => updateMaterial(material.id, patch)
+
+  const saveAsNew = () => {
+    const id = uid()
+    addMaterial({ ...material, id, name: `${material.name} 副本` })
+    applyMaterial(cabinet.id, id)
+    toast('已另存为新材质并应用')
+  }
+
+  const changeType = (type: MaterialType) => {
+    const patch: Partial<Material> = { type }
+    if (needsSecondColor(type) && !material.color2) patch.color2 = shadeColor(material.color, -0.28)
+    if (type === 'glass' && material.opacity >= 1) patch.opacity = 0.42
+    update(patch)
+  }
+
+  const uploadTexture = (file: File) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const id = uid()
+      addMaterial({
+        id, name: file.name.replace(/\.[^.]+$/, '').slice(0, 16), type: 'texture',
+        color: '#ffffff', roughness: 0.7, metalness: 0, opacity: 1, textureData: String(reader.result),
+      })
+      applyMaterial(cabinet.id, id)
+      toast('已上传纹理并应用到当前部件')
+    }
+    reader.readAsDataURL(file)
+  }
+
+  return (
+    <Section title="颜色与材质">
+      <div className="field-note">当前应用到：<strong className="material-target">{targetLabel}</strong>。点下方色块整体切换材质，或直接改颜色、纹理与质感。</div>
+      <div className="material-grid" role="group" aria-label="材质库">
+        {materials.map((m) => (
+          <button key={m.id} type="button" className={`material-chip ${m.id === materialId ? 'active' : ''}`}
+            title={`${m.name}（${MATERIAL_TYPE_LABELS[m.type]}）`} data-material-id={m.id} onClick={() => applyMaterial(cabinet.id, m.id)}>
+            <span className="material-chip-swatch" style={materialSwatchStyle(m)} />
+            <small>{m.name}</small>
+          </button>
+        ))}
+      </div>
+
+      <div className="material-editor">
+        <div className="material-editor-title">编辑材质：{material.name}</div>
+        <label className="field"><span>材质名称</span>
+          <input value={material.name} onChange={(e) => update({ name: e.target.value })} />
+        </label>
+        <label className="field"><span>表面纹理</span>
+          <select value={material.type} onChange={(e) => changeType(e.target.value as MaterialType)}>
+            {Object.entries(MATERIAL_TYPE_LABELS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
+          </select>
+        </label>
+        <div className="color-fields">
+          <label className="color-field"><span>主色</span>
+            <input type="color" value={toColorInput(material.color)} onChange={(e) => update({ color: e.target.value })} />
+            <em>{material.color}</em>
+          </label>
+          {needsSecondColor(material.type) && (
+            <label className="color-field"><span>纹理色</span>
+              <input type="color" value={toColorInput(material.color2 ?? material.color)} onChange={(e) => update({ color2: e.target.value })} />
+              <em>{material.color2 ?? material.color}</em>
+            </label>
+          )}
+        </div>
+        <div className="color-palette" aria-label="常用颜色">
+          {COLOR_SWATCHES.map((c) => (
+            <button key={c.name} type="button" className="palette-dot" title={c.name}
+              style={{ background: c.color2 ? `linear-gradient(135deg, ${c.color} 0 50%, ${c.color2} 50% 100%)` : c.color }}
+              onClick={() => update(needsSecondColor(material.type) ? { color: c.color, color2: c.color2 ?? shadeColor(c.color, -0.25) } : { color: c.color })} />
+          ))}
+        </div>
+        <label className="range-field"><span>粗糙度 <em>{material.roughness.toFixed(2)}</em></span>
+          <input type="range" min={0} max={1} step={0.05} value={material.roughness} onChange={(e) => update({ roughness: Number(e.target.value) })} />
+        </label>
+        <label className="range-field"><span>金属度 <em>{material.metalness.toFixed(2)}</em></span>
+          <input type="range" min={0} max={1} step={0.05} value={material.metalness} onChange={(e) => update({ metalness: Number(e.target.value) })} />
+        </label>
+        <label className="range-field"><span>不透明度 <em>{material.opacity.toFixed(2)}</em></span>
+          <input type="range" min={0.1} max={1} step={0.05} value={material.opacity} onChange={(e) => update({ opacity: Number(e.target.value) })} />
+        </label>
+      </div>
+      <div className="button-row">
+        <button type="button" className="btn outline small" onClick={saveAsNew}><Copy size={13} /> 另存为新材质</button>
+        <button type="button" className="btn outline small" onClick={() => fileRef.current?.click()}><Upload size={13} /> 上传纹理</button>
+      </div>
+      <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadTexture(f); e.target.value = '' }} />
+      <div className="field-note">修改会同步到所有使用「{material.name}」的部件；只想改当前部件时，先点「另存为新材质」。</div>
+    </Section>
   )
 }
 

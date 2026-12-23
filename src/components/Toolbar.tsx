@@ -11,8 +11,7 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
   const showDoors = useStore((s) => s.showDoors)
   const measuring = useStore((s) => s.measuring)
   const selectedCabinetId = useStore((s) => s.selectedCabinetId)
-  const selection = useStore((s) => s.selection)
-  const { newProject, saveNow, undo, redo, duplicateCabinet, removeCabinet, setTool, toggleDoors, toggleMeasuring, renameProject, addAnnotation } = useStore()
+  const { newProject, saveNow, undo, redo, duplicateCabinet, openDeleteDialog, setTool, toggleDoors, toggleMeasuring, renameProject, addAnnotation } = useStore()
 
   const onAddNote = () => {
     const cabinetId = selectedCabinetId ?? project?.cabinets[0]?.id
@@ -25,18 +24,7 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
   }
 
   const onDelete = () => {
-    if (selection) {
-      const c = project?.cabinets.find((x) => x.id === selectedCabinetId)
-      if (!c) return
-      if (selection.kind === 'panel') c.panels.filter((p) => p.id === selection.id).forEach((p) => useStore.getState().removePanel(c.id, p.id))
-      if (selection.kind === 'hardware') useStore.getState().removeHardware(c.id, selection.id)
-      if (selection.kind === 'door') useStore.getState().updateDoor(c.id, selection.id, { visible: false })
-      if (selection.kind === 'drawer') useStore.getState().updateDrawer(c.id, selection.id, { visible: false })
-      if (selection.kind === 'annotation') useStore.getState().removeAnnotation(c.id, selection.id)
-    } else if (selectedCabinetId) {
-      const c = project?.cabinets.find((x) => x.id === selectedCabinetId)
-      if (c && window.confirm(`确定删除柜体「${c.name}」？此操作可撤销。`)) removeCabinet(selectedCabinetId)
-    }
+    openDeleteDialog()
   }
 
   return (

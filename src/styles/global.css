@@ -439,3 +439,79 @@ a { color: inherit; }
 .annotation-item-text strong { font-size: 11px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .annotation-item-text small { font-size: 9px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .prop-actions { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+
+/* ---------- 颜色与材质自定义 ---------- */
+.material-target { color: #ffd28a; font-weight: 600; }
+.material-grid {
+  display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; margin: 6px 0 10px;
+  max-height: 176px; overflow-y: auto; padding: 2px;
+}
+.material-chip {
+  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 2px;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); color: var(--text-dim); min-width: 0;
+}
+.material-chip:hover { border-color: #46505f; }
+.material-chip.active { border-color: var(--accent); background: var(--accent-soft); color: #dbe8fb; }
+.material-chip-swatch { width: 100%; height: 22px; border-radius: 4px; border: 1px solid rgba(255,255,255,.18); }
+.material-chip small { font-size: 9px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.material-editor {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px;
+}
+.material-editor-title { font-size: 11px; font-weight: 600; margin-bottom: 7px; color: var(--text); }
+.color-fields { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 7px; }
+.color-field {
+  display: flex; align-items: center; gap: 5px; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 6px; min-width: 0; flex: 1 1 96px;
+}
+.color-field > span { font-size: 10px; color: var(--text-dim); white-space: nowrap; }
+.color-field input[type=color] {
+  width: 26px; height: 22px; padding: 0; border: 1px solid var(--line); border-radius: 4px;
+  background: transparent; cursor: pointer; flex: none;
+}
+.color-field em { font-style: normal; font-size: 9px; color: var(--text-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.color-palette { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+.palette-dot {
+  width: 18px; height: 18px; border-radius: 50%; border: 1px solid rgba(255,255,255,.25); padding: 0; cursor: pointer;
+}
+.palette-dot:hover { transform: scale(1.15); box-shadow: 0 0 0 2px var(--accent-soft); }
+.color-palette.compact .palette-dot { width: 15px; height: 15px; }
+.range-field { display: flex; flex-direction: column; gap: 3px; margin-bottom: 6px; font-size: 10px; color: var(--text-dim); }
+.range-field span { display: flex; justify-content: space-between; }
+.range-field em { font-style: normal; color: var(--text); }
+.range-field input[type=range] { width: 100%; accent-color: var(--accent); height: 14px; }
+.custom-material {
+  display: flex; flex-direction: column; gap: 6px; background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px;
+}
+.custom-material input:not([type=color]), .custom-material select {
+  width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  color: var(--text); font-size: 11px; padding: 5px 6px; outline: none;
+}
+.custom-material input:focus, .custom-material select:focus { border-color: var(--accent); }
+.custom-material .color-fields { margin-bottom: 0; }
+.custom-material .color-palette { margin: 0; }
+.material-lib-item .swatch { height: 30px; }
+
+/* ---------- 删除弹窗 ---------- */
+.modal.delete-modal { width: min(680px, 100%); }
+.delete-summary { font-size: 11px; color: var(--text-dim); line-height: 1.65; margin-bottom: 12px; }
+.delete-group { border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); margin-bottom: 8px; overflow: hidden; }
+.delete-group-head {
+  display: flex; align-items: center; gap: 8px; padding: 8px 10px; font-size: 12px; font-weight: 600;
+  border-bottom: 1px solid var(--line);
+}
+.delete-group-head label, .delete-item { display: flex; align-items: center; gap: 7px; cursor: pointer; }
+.delete-group-head .count { color: var(--text-dim); font-weight: 400; font-size: 10px; margin-left: auto; }
+.delete-list { max-height: 148px; overflow-y: auto; padding: 6px 10px; display: flex; flex-direction: column; gap: 2px; }
+.delete-item { font-size: 11px; padding: 4px 2px; border-radius: 5px; color: var(--text); }
+.delete-item:hover { background: var(--panel-3); }
+.delete-item small { color: var(--text-dim); margin-left: auto; font-size: 10px; }
+.delete-empty { font-size: 11px; color: var(--text-dim); padding: 10px; }
+.delete-group input[type=checkbox], .delete-group-head input[type=checkbox] { accent-color: var(--accent); width: 14px; height: 14px; }
+.delete-footer {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  position: sticky; bottom: -24px; margin: 14px -20px -24px; padding: 12px 20px 16px;
+  background: var(--panel); border-top: 1px solid var(--line);
+}
+.delete-footer .spacer { flex: 1; }
+.delete-note { font-size: 10px; color: var(--text-dim); line-height: 1.6; margin-top: 10px; }

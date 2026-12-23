@@ -239,6 +239,44 @@ describe('参数化结构：猫爬架 / 猫城堡 / 金属支架', () => {
     expect(manual.rotation[1]).toBe(0.4)
   })
 
+  it('手动删除的自动生成部件在改尺寸后保持删除，恢复后可重新生成', () => {
+    const c = wardrobe()
+    const shelf = c.panels.find((p) => p.kind === 'adjustableShelf')!
+    const door = c.doors[0]
+    const drawer = c.drawers[0]
+    const removed = calculateCabinet({
+      ...c,
+      panels: c.panels.filter((p) => p.id !== shelf.id),
+      doors: c.doors.filter((d) => d.id !== door.id),
+      drawers: c.drawers.filter((d) => d.id !== drawer.id),
+      removedIds: [shelf.id, door.id, drawer.id],
+    })
+    expect(removed.panels.some((p) => p.id === shelf.id)).toBe(false)
+    expect(removed.doors.some((d) => d.id === door.id)).toBe(false)
+    expect(removed.drawers.some((d) => d.id === drawer.id)).toBe(false)
+
+    const resized = calculateCabinet({ ...removed, width: 2400 })
+    expect(resized.width).toBe(2400)
+    expect(resized.panels.some((p) => p.id === shelf.id)).toBe(false)
+    expect(resized.doors.some((d) => d.id === door.id)).toBe(false)
+    expect(resized.drawers.some((d) => d.id === drawer.id)).toBe(false)
+
+    const restored = calculateCabinet({ ...resized, removedIds: [] })
+    expect(restored.panels.some((p) => p.id === shelf.id)).toBe(true)
+    expect(restored.doors.some((d) => d.id === door.id)).toBe(true)
+    expect(restored.drawers.some((d) => d.id === drawer.id)).toBe(true)
+  })
+
+  it('参数化结构生成的五金也可单独删除且重算不复活', () => {
+    const metal = byCategory('metalWardrobe')
+    const bracket = metal.hardware.find((h) => h.type === 'wallBracket')!
+    const removed = calculateCabinet({ ...metal, hardware: metal.hardware.filter((h) => h.id !== bracket.id), removedIds: [bracket.id] })
+    expect(removed.hardware.some((h) => h.id === bracket.id)).toBe(false)
+    const changed = calculateCabinet({ ...removed, width: metal.width + 200 })
+    expect(changed.hardware.some((h) => h.id === bracket.id)).toBe(false)
+    expect(changed.hardware.length).toBe(metal.hardware.length - 1)
+  })
+
   it('结构五金进入五金清单并可 JSON 往返', () => {
     const c = byCategory('catTree')
     const restored = calculateCabinet(JSON.parse(JSON.stringify(c)) as Cabinet)

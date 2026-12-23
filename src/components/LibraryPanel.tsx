@@ -3,7 +3,10 @@ import { Box, Layers, DoorOpen, PanelTop, Wrench, Palette, Plus, Upload, Cat, Ca
 import { uid } from '../data/factory'
 import { describeAnnotationTarget } from '../engine/annotations'
 import { CATALOG, CAT_HARDWARE, DOOR_TYPES, DRAWER_TYPES, HARDWARE_CATALOG, METAL_HARDWARE, SHAPES } from '../data/catalog'
+import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, defaultSurface, needsSecondColor } from '../data/materials'
+import { materialSwatchStyle, shadeColor } from '../utils/materialSwatch'
 import { useStore } from '../store/useStore'
+import type { MaterialType } from '../types'
 
 type Tab = 'cab' | 'shape' | 'panel' | 'door' | 'drawer' | 'hardware' | 'metal' | 'cat' | 'note' | 'material'
 
@@ -46,23 +49,52 @@ function Stepper({ label, value, min, max, step = 1, onChange }: {
 export function LibraryPanel() {
   const [tab, setTab] = useState<Tab>('cab')
   const textureRef = useRef<HTMLInputElement>(null)
+  const [draftColor, setDraftColor] = useState('#c9a276')
+  const [draftColor2, setDraftColor2] = useState('#a97f52')
+  const [draftType, setDraftType] = useState<MaterialType>('solid')
+  const [draftName, setDraftName] = useState('')
   const project = useStore((s) => s.project)
   const cabinetId = useStore((s) => s.selectedCabinetId)
   const selection = useStore((s) => s.selection)
-  const { addCabinet, updateCabinet, addPanel, addHardware, updateDoor, updateDrawer, updatePanel, updateHardware, addMaterial, addAnnotation } = useStore()
+  const { addCabinet, updateCabinet, addPanel, addHardware, addMaterial, addAnnotation, applyMaterial } = useStore()
+  const toastMsg = (msg: string) => {
+    useStore.getState().showToast(msg)
+    setTimeout(() => useStore.getState().showToast(null), 2000)
+  }
 
   const uploadTexture = (file: File) => {
     const reader = new FileReader()
     reader.onload = () => {
+      const id = uid()
       addMaterial({
-        id: uid(), name: file.name.replace(/\.[^.]+$/, '').slice(0, 16), type: 'texture',
+        id, name: file.name.replace(/\.[^.]+$/, '').slice(0, 16), type: 'texture',
         color: '#ffffff', roughness: 0.7, metalness: 0, opacity: 1,
         textureData: String(reader.result),
       })
-      useStore.getState().showToast('自定义纹理已添加到材料库')
-      setTimeout(() => useStore.getState().showToast(null), 2000)
+      if (cabinet) applyMaterial(cabinet.id, id)
+      toastMsg(cabinet ? '自定义纹理已应用' : '自定义纹理已添加到材质库')
     }
     reader.readAsDataURL(file)
+  }
+
+  const createCustomMaterial = () => {
+    if (!cabinet) {
+      toastMsg('请先添加或选择一个柜体')
+      return
+    }
+    const id = uid()
+    const type = draftType
+    addMaterial({
+      id,
+      name: draftName.trim() || `自定义${MATERIAL_TYPE_LABELS[type]} ${((project?.materials.length ?? 0) + 1)}`,
+      type,
+      color: draftColor,
+      color2: needsSecondColor(type) ? draftColor2 : undefined,
+      ...defaultSurface(type),
+    })
+    applyMaterial(cabinet.id, id)
+    setDraftName('')
+    toastMsg('已新建自定义材质并应用')
   }
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
   const structureType = cabinet?.structure?.type ?? 'none'
@@ -84,13 +116,20 @@ export function LibraryPanel() {
     if (item) addCabinet(item)
   }
 
-  const setMaterial = (materialId: string) => {
-    if (!cabinet) return
-    if (selection?.kind === 'panel') updatePanel(cabinet.id, selection.id, { materialId })
-    else if (selection?.kind === 'door') updateDoor(cabinet.id, selection.id, { materialId })
-    else if (selection?.kind === 'drawer') updateDrawer(cabinet.id, selection.id, { materialId })
-    else if (selection?.kind === 'hardware') updateHardware(cabinet.id, selection.id, { materialId })
-    else updateCabinet(cabinet.id, { materialId })
+  const partSelected = selection && ['panel', 'door', 'drawer', 'hardware'].includes(selection.kind)
+  const targetMaterialId = cabinet
+    ? (selection?.kind === 'panel' ? cabinet.panels.find((p) => p.id === selection.id)?.materialId
+      : selection?.kind === 'door' ? cabinet.doors.find((d) => d.id === selection.id)?.materialId
+        : selection?.kind === 'drawer' ? cabinet.drawers.find((d) => d.id === selection.id)?.materialId
+          : selection?.kind === 'hardware' ? cabinet.hardware.find((h) => h.id === selection.id)?.materialId
+            : undefined) ?? cabinet.materialId
+    : undefined
+  const applyMaterialToTarget = (materialId: string) => {
+    if (!cabinet) {
+      toastMsg('请先添加或选择一个柜体')
+      return
+    }
+    applyMaterial(cabinet.id, materialId)
   }
 
   return (
@@ -326,16 +365,49 @@ export function LibraryPanel() {
         )}
         {tab === 'material' && (
           <div className="lib-list">
-            <div className="lib-hint">{selection ? '应用到选中零件' : '应用到整个柜体'}</div>
+            <div className="lib-hint">{partSelected ? '点击色块应用到选中部件；整柜换色请先取消选中部件' : '未选中部件：点击色块应用到整个柜体（板件、门板、抽屉）；在右侧可继续调颜色与纹理'}</div>
             <button className="lib-item" onClick={() => textureRef.current?.click()}>
               <span className="lib-item-icon"><Upload size={16} /></span>
-              <span className="lib-item-main"><strong>上传自定义纹理</strong><small>PNG / JPG 图片</small></span>
+              <span className="lib-item-main"><strong>上传自定义纹理</strong><small>PNG / JPG 图片，上传后自动应用</small></span>
             </button>
             <input ref={textureRef} type="file" accept="image/*" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) uploadTexture(f); e.target.value = '' }} />
+
+            <div className="lib-group">
+              <div className="lib-group-title">新建自定义材质</div>
+              <div className="custom-material">
+                <div className="color-fields">
+                  <label className="color-field"><span>主色</span>
+                    <input type="color" value={draftColor} onChange={(e) => setDraftColor(e.target.value)} aria-label="自定义材质主色" />
+                  </label>
+                  {needsSecondColor(draftType) && (
+                    <label className="color-field"><span>纹理色</span>
+                      <input type="color" value={draftColor2} onChange={(e) => setDraftColor2(e.target.value)} aria-label="自定义材质纹理色" />
+                    </label>
+                  )}
+                </div>
+                <div className="color-palette compact" aria-label="快速配色">
+                  {COLOR_SWATCHES.map((c) => (
+                    <button key={c.name} type="button" className="palette-dot" title={c.name}
+                      style={{ background: c.color2 ? `linear-gradient(135deg, ${c.color} 0 50%, ${c.color2} 50% 100%)` : c.color }}
+                      onClick={() => { setDraftColor(c.color); setDraftColor2(c.color2 ?? shadeColor(c.color, -0.25)) }} />
+                  ))}
+                </div>
+                <select value={draftType} onChange={(e) => setDraftType(e.target.value as MaterialType)} aria-label="自定义材质纹理">
+                  {Object.entries(MATERIAL_TYPE_LABELS).filter(([k]) => k !== 'texture').map(([k, label]) => (
+                    <option key={k} value={k}>{label}</option>
+                  ))}
+                </select>
+                <input placeholder="材质名称（可选）" value={draftName} onChange={(e) => setDraftName(e.target.value)} aria-label="自定义材质名称" />
+                <button type="button" className="btn primary small full" onClick={createCustomMaterial}><Plus size={13} /> 新建并应用</button>
+              </div>
+            </div>
+
+            <div className="lib-group-title">材质库（{project?.materials.length ?? 0}）</div>
             {project?.materials.map((m) => (
-              <button key={m.id} className="lib-item" onClick={() => setMaterial(m.id)}>
-                <span className="swatch" style={{ background: m.textureData ? `url(${m.textureData}) center/cover` : m.color }} />
-                <span className="lib-item-main"><strong>{m.name}</strong><small>{m.type === 'texture' ? '自定义纹理' : m.type === 'wood' ? '木纹' : m.type === 'glass' ? '玻璃' : '纯色'}</small></span>
+              <button key={m.id} className={`lib-item material-lib-item ${targetMaterialId === m.id ? 'active' : ''}`}
+                data-material-id={m.id} onClick={() => applyMaterialToTarget(m.id)}>
+                <span className="swatch" style={materialSwatchStyle(m)} />
+                <span className="lib-item-main"><strong>{m.name}</strong><small>{MATERIAL_TYPE_LABELS[m.type] ?? m.type}{m.type === 'texture' ? ' · 自定义图片' : ''}</small></span>
               </button>
             ))}
           </div>

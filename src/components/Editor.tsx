@@ -9,6 +9,7 @@ import { View3D } from './View3D'
 import { View2D } from './View2D'
 import { ExportDialog } from './ExportDialog'
 import { AISettings } from './AISettings'
+import { DeleteDialog } from './DeleteDialog'
 
 const VIEWS: Array<{ id: ViewMode; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: '3d', name: '3D 视图', icon: Box },
@@ -24,6 +25,8 @@ export function Editor({ onHome }: { onHome: () => void }) {
   const view = useStore((s) => s.view)
   const setView = useStore((s) => s.setView)
   const toast = useStore((s) => s.toast)
+  const deleteOpen = useStore((s) => s.deleteOpen)
+  const closeDeleteDialog = useStore((s) => s.closeDeleteDialog)
   const [exportOpen, setExportOpen] = useState(false)
   const [aiOpen, setAIOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -41,6 +44,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
       const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
       const mod = e.ctrlKey || e.metaKey
       const s = useStore.getState()
+      if (s.deleteOpen) return
       if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); s.saveNow(); return }
       if (mod && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); s.undo(); return }
       if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); s.redo(); return }
@@ -57,9 +61,8 @@ export function Editor({ onHome }: { onHome: () => void }) {
           else if (sel.kind === 'door') s.updateDoor(c.id, sel.id, { visible: false })
           else if (sel.kind === 'drawer') s.updateDrawer(c.id, sel.id, { visible: false })
           else if (sel.kind === 'annotation') s.removeAnnotation(c.id, sel.id)
-        } else if (s.selectedCabinetId) {
-          const c = s.project?.cabinets.find((x) => x.id === s.selectedCabinetId)
-          if (c && window.confirm(`确定删除柜体「${c.name}」？此操作可撤销。`)) s.removeCabinet(s.selectedCabinetId)
+        } else {
+          s.openDeleteDialog()
         }
       }
     }
@@ -114,6 +117,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
         <PropertiesPanel onAISettings={() => setAIOpen(true)} />
       </div>
       {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}
+      {deleteOpen && <DeleteDialog onClose={closeDeleteDialog} />}
       {aiOpen && <AISettings onClose={() => setAIOpen(false)} />}
       {toast && <div className="toast">{toast}</div>}
     </div>

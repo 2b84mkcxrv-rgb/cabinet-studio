@@ -25,6 +25,8 @@ interface StudioState {
   future: Project[]
   saving: boolean
   toast: string | null
+  /** 删除弹窗是否打开：可选择删除部分结构或整个柜体 */
+  deleteOpen: boolean
 
   init: () => Promise<void>
   newProject: (name?: string) => void
@@ -44,6 +46,10 @@ interface StudioState {
   updateCabinet: (id: string, patch: Partial<Cabinet>, recalc?: boolean) => void
   selectCabinet: (id: string | null) => void
   selectPart: (sel: Selection | null) => void
+  openDeleteDialog: () => void
+  closeDeleteDialog: () => void
+  /** 批量删除所选部件（板件/门板/抽屉/五金/文字说明），一次操作一条历史 */
+  removeItems: (cabinetId: string, items: Array<{ kind: PartKind; id: string }>) => void
   setView: (view: ViewMode) => void
   setTool: (tool: ToolMode) => void
   toggleDoors: () => void
@@ -68,6 +74,9 @@ interface StudioState {
 
   setSettings: (patch: Partial<Project['settings']>) => void
   addMaterial: (material: Project['materials'][number]) => void
+  updateMaterial: (id: string, patch: Partial<Project['materials'][number]>) => void
+  /** 把材质应用到选中部件；未选中部件时应用到整个柜体（全部板件、门板、抽屉） */
+  applyMaterial: (cabinetId: string, materialId: string) => void
   setAISettings: (patch: Partial<Project['ai']>) => void
   /** 拖动开始：存一份历史快照，拖动期间不再每帧入历史 */
   beginDrag: () => void
@@ -123,7 +132,15 @@ function mutate(
 
 /** 兼容旧版本工程（无 annotations 字段） */
 function normalizeProject(p: Project): Project {
-  return { ...p, cabinets: p.cabinets.map((c) => ({ ...c, annotations: normalizeAnnotations(c) })) }
+  return {
+    ...p,
+    cabinets: p.cabinets.map((c) => ({ ...c, annotations: normalizeAnnotations(c), removedIds: c.removedIds ?? [] })),
+  }
+}
+
+/** 自动生成的部件 id 以柜体 id 开头；用户手动添加的部件是随机 id */
+function isGeneratedPartId(cabinetId: string, id: string): boolean {
+  return id.startsWith(`${cabinetId}-`)
 }
 
 export const useStore = create<StudioState>((set, get) => ({
@@ -140,6 +157,7 @@ export const useStore = create<StudioState>((set, get) => ({
   future: [],
   saving: false,
   toast: null,
+  deleteOpen: false,
 
   init: async () => {
     const meta = await listProjects()
@@ -256,6 +274,7 @@ export const useStore = create<StudioState>((set, get) => ({
     copy.drawers = copy.drawers.map((p) => ({ ...p, id: p.id.replace(source.id, copy.id) }))
     const hwMap = new Map<string, string>()
     copy.hardware = copy.hardware.map((p) => { const nid = uid(); hwMap.set(p.id, nid); return { ...p, id: nid } })
+    copy.removedIds = (source.removedIds ?? []).map((id) => id.replace(source.id, copy.id))
     // 文字说明随柜体复制，关联的部件 id 同步重映射
     copy.annotations = (source.annotations ?? []).map((a) => {
       let target = a.target
@@ -275,11 +294,55 @@ export const useStore = create<StudioState>((set, get) => ({
   updateCabinet: (id, patch, recalc = true) => {
     mutate(get, set, (p) => ({
       ...p,
-      cabinets: p.cabinets.map((c) => (c.id === id ? (recalc ? calculateCabinet({ ...c, ...patch }) : { ...c, ...patch }) : c)),
+      cabinets: p.cabinets.map((c) => {
+        if (c.id !== id) return c
+        const next = { ...c, ...patch }
+        // 切换结构类型时清空已删除记录，重新生成完整结构
+        if (patch.structure && patch.structure.type !== c.structure?.type) next.removedIds = []
+        return recalc ? calculateCabinet(next) : next
+      }),
     }), { recalc: false })
   },
   selectCabinet: (id) => set({ selectedCabinetId: id, selection: null }),
   selectPart: (selection) => set({ selection }),
+  openDeleteDialog: () => {
+    if (!get().project?.cabinets.length) {
+      get().showToast('当前工程还没有柜体')
+      setTimeout(() => get().showToast(null), 2000)
+      return
+    }
+    set({ deleteOpen: true })
+  },
+  closeDeleteDialog: () => set({ deleteOpen: false }),
+  removeItems: (cabinetId, items) => {
+    if (!items.length) return
+    const parts = new Set(items.filter((i) => i.kind === 'panel').map((i) => i.id))
+    const doorIds = new Set(items.filter((i) => i.kind === 'door').map((i) => i.id))
+    const drawerIds = new Set(items.filter((i) => i.kind === 'drawer').map((i) => i.id))
+    const hardwareIds = new Set(items.filter((i) => i.kind === 'hardware').map((i) => i.id))
+    const annotationIds = new Set(items.filter((i) => i.kind === 'annotation').map((i) => i.id))
+    const removedGen = items.filter((i) => i.kind !== 'annotation' && isGeneratedPartId(cabinetId, i.id)).map((i) => i.id)
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => {
+        if (c.id !== cabinetId) return c
+        return {
+          ...c,
+          panels: c.panels.filter((x) => !parts.has(x.id)),
+          doors: c.doors.filter((x) => !doorIds.has(x.id)),
+          drawers: c.drawers.filter((x) => !drawerIds.has(x.id)),
+          hardware: c.hardware.filter((x) => !hardwareIds.has(x.id)),
+          annotations: (c.annotations ?? []).filter((a) => !annotationIds.has(a.id)),
+          // 记录被删除的自动生成部件，后续改尺寸重算时不会“复活”
+          removedIds: Array.from(new Set([...(c.removedIds ?? []), ...removedGen])),
+        }
+      }),
+    }), { recalc: false })
+    const sel = get().selection
+    if (sel && (parts.has(sel.id) || doorIds.has(sel.id) || drawerIds.has(sel.id) || hardwareIds.has(sel.id) || annotationIds.has(sel.id))) {
+      set({ selection: null })
+    }
+  },
   setView: (view) => set({ view }),
   setTool: (tool) => set({ tool }),
   toggleDoors: () => set({ showDoors: !get().showDoors }),
@@ -309,7 +372,11 @@ export const useStore = create<StudioState>((set, get) => ({
   removePanel: (cabinetId, id) => {
     mutate(get, set, (p) => ({
       ...p,
-      cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, panels: c.panels.filter((x) => x.id !== id) } : c),
+      cabinets: p.cabinets.map((c) => c.id === cabinetId ? {
+        ...c,
+        panels: c.panels.filter((x) => x.id !== id),
+        removedIds: isGeneratedPartId(cabinetId, id) ? Array.from(new Set([...(c.removedIds ?? []), id])) : c.removedIds,
+      } : c),
     }), { recalc: false })
     if (get().selection?.id === id) set({ selection: null })
   },
@@ -348,7 +415,11 @@ export const useStore = create<StudioState>((set, get) => ({
   removeHardware: (cabinetId, id) => {
     mutate(get, set, (p) => ({
       ...p,
-      cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, hardware: c.hardware.filter((x) => x.id !== id) } : c),
+      cabinets: p.cabinets.map((c) => c.id === cabinetId ? {
+        ...c,
+        hardware: c.hardware.filter((x) => x.id !== id),
+        removedIds: isGeneratedPartId(cabinetId, id) ? Array.from(new Set([...(c.removedIds ?? []), id])) : c.removedIds,
+      } : c),
     }), { recalc: false })
     if (get().selection?.id === id) set({ selection: null })
   },
@@ -388,6 +459,43 @@ export const useStore = create<StudioState>((set, get) => ({
 
   setSettings: (patch) => mutate(get, set, (p) => ({ ...p, settings: { ...p.settings, ...patch } })),
   addMaterial: (material) => mutate(get, set, (p) => ({ ...p, materials: [...p.materials, material] }), { recalc: false }),
+  updateMaterial: (id, patch) => mutate(get, set, (p) => ({
+    ...p,
+    materials: p.materials.map((m) => (m.id === id ? { ...m, ...patch } : m)),
+  }), { recalc: false }),
+  applyMaterial: (cabinetId, materialId) => {
+    const sel = get().selection
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => {
+        if (c.id !== cabinetId) return c
+        if (sel?.kind === 'panel') {
+          return { ...c, panels: c.panels.map((x) => (x.id === sel.id ? { ...x, materialId } : x)) }
+        }
+        if (sel?.kind === 'door') {
+          return { ...c, doors: c.doors.map((x) => (x.id === sel.id ? { ...x, materialId } : x)) }
+        }
+        if (sel?.kind === 'drawer') {
+          return {
+            ...c,
+            drawers: c.drawers.map((x) => (x.id === sel.id ? { ...x, materialId } : x)),
+            panels: c.panels.map((x) => (x.groupId === sel.id ? { ...x, materialId } : x)),
+          }
+        }
+        if (sel?.kind === 'hardware') {
+          return { ...c, hardware: c.hardware.map((x) => (x.id === sel.id ? { ...x, materialId } : x)) }
+        }
+        // 未选中部件（或选中了文字说明）→ 应用到整个柜体：板件、门板、抽屉一起换
+        return {
+          ...c,
+          materialId,
+          panels: c.panels.map((x) => ({ ...x, materialId })),
+          doors: c.doors.map((x) => ({ ...x, materialId })),
+          drawers: c.drawers.map((x) => ({ ...x, materialId })),
+        }
+      }),
+    }), { recalc: false })
+  },
   setAISettings: (patch) => mutate(get, set, (p) => ({ ...p, ai: { ...p.ai, ...patch } }), { recalc: false }),
 
   beginDrag: () => {

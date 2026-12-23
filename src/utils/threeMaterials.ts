@@ -2,44 +2,244 @@ import * as THREE from 'three'
 import type { Material } from '../types'
 
 const textureCache = new Map<string, THREE.CanvasTexture>()
-
 const customTextures = new Map<string, THREE.Texture>()
 
 function customTexture(material: Material): THREE.Texture | undefined {
   if (!material.textureData) return undefined
-  const cached = customTextures.get(material.id)
+  const key = `${material.id}|${material.textureData.length}|${material.textureData.slice(0, 48)}`
+  const cached = customTextures.get(key)
   if (cached) return cached
   const tex = new THREE.TextureLoader().load(material.textureData)
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.colorSpace = THREE.SRGBColorSpace
-  customTextures.set(material.id, tex)
+  customTextures.set(key, tex)
   return tex
 }
 
-function woodTexture(material: Material): THREE.CanvasTexture {
-  const key = `${material.id}-${material.color}-${material.color2}`
+/** 可复现的伪随机数（纹理细节每次生成一致，避免重绘闪烁） */
+function seeded(seedText: string): () => number {
+  let h = 2166136261
+  for (let i = 0; i < seedText.length; i++) {
+    h ^= seedText.charCodeAt(i)
+    h = Math.imul(h, 16777619)
+  }
+  return () => {
+    h += 0x6d2b79f5
+    let t = h
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function rgba(hex: string, alpha: number): string {
+  let h = hex.replace('#', '')
+  if (h.length === 3) h = h.split('').map((c) => c + c).join('')
+  if (!/^[0-9a-fA-F]{6}$/.test(h)) return `rgba(128,128,128,${alpha})`
+  const n = parseInt(h, 16)
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`
+}
+
+function woodTexture(ctx: CanvasRenderingContext2D, color: string, color2: string) {
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 256, 256)
+  for (let i = 0; i < 70; i++) {
+    const y = (i / 70) * 256 + Math.sin(i * 1.7) * 3
+    ctx.strokeStyle = i % 3 === 0 ? color2 : color
+    ctx.globalAlpha = 0.1 + (i % 4) * 0.04
+    ctx.lineWidth = 0.6 + (i % 5) * 0.5
+    ctx.beginPath()
+    ctx.moveTo(0, y)
+    for (let x = 0; x <= 256; x += 12) ctx.lineTo(x, y + Math.sin(x * 0.035 + i * 0.9) * 2.5)
+    ctx.stroke()
+  }
+  ctx.globalAlpha = 1
+}
+
+function fabricTexture(ctx: CanvasRenderingContext2D, color: string, color2: string, rand: () => number) {
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 256, 256)
+  // 经纬交织：横竖细线 + 随机纱线粗细
+  for (let y = 0; y < 256; y += 4) {
+    ctx.strokeStyle = rgba(color2, 0.42)
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(0, y + 1)
+    ctx.lineTo(256, y + 1)
+    ctx.stroke()
+    ctx.strokeStyle = rgba('#ffffff', 0.1)
+    ctx.beginPath()
+    ctx.moveTo(0, y + 2.5)
+    ctx.lineTo(256, y + 2.5)
+    ctx.stroke()
+  }
+  for (let x = 0; x < 256; x += 4) {
+    ctx.strokeStyle = rgba(color2, 0.35)
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    ctx.moveTo(x + 1, 0)
+    ctx.lineTo(x + 1, 256)
+    ctx.stroke()
+    ctx.strokeStyle = rgba('#ffffff', 0.08)
+    ctx.beginPath()
+    ctx.moveTo(x + 2.5, 0)
+    ctx.lineTo(x + 2.5, 256)
+    ctx.stroke()
+  }
+  for (let i = 0; i < 900; i++) {
+    const x = rand() * 256
+    const y = rand() * 256
+    ctx.fillStyle = rand() > 0.5 ? rgba(color2, 0.3) : rgba('#ffffff', 0.12)
+    ctx.fillRect(x, y, 1.4, 1.4)
+  }
+}
+
+function leatherTexture(ctx: CanvasRenderingContext2D, color: string, color2: string, rand: () => number) {
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 256, 256)
+  // 荔枝纹颗粒
+  for (let i = 0; i < 1400; i++) {
+    const x = rand() * 256
+    const y = rand() * 256
+    const r = 0.8 + rand() * 1.8
+    ctx.fillStyle = rgba(color2, 0.2 + rand() * 0.28)
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fill()
+    if (i % 5 === 0) {
+      ctx.fillStyle = rgba('#ffffff', 0.08)
+      ctx.beginPath()
+      ctx.arc(x - 0.8, y - 0.8, r * 0.5, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+  // 自然折痕
+  for (let i = 0; i < 9; i++) {
+    ctx.strokeStyle = rgba(color2, 0.3)
+    ctx.lineWidth = 0.8 + rand()
+    ctx.beginPath()
+    const x = rand() * 256, y = rand() * 256
+    ctx.moveTo(x, y)
+    ctx.bezierCurveTo(x + rand() * 60 - 30, y + rand() * 60 - 30, x + rand() * 80 - 40, y + rand() * 80 - 40, x + rand() * 90 - 45, y + rand() * 90 - 45)
+    ctx.stroke()
+  }
+}
+
+function marbleTexture(ctx: CanvasRenderingContext2D, color: string, color2: string, rand: () => number) {
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 256, 256)
+  // 柔和云雾
+  for (let i = 0; i < 14; i++) {
+    const x = rand() * 256, y = rand() * 256, r = 30 + rand() * 70
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r)
+    g.addColorStop(0, rgba(color2, 0.12))
+    g.addColorStop(1, rgba(color2, 0))
+    ctx.fillStyle = g
+    ctx.fillRect(x - r, y - r, r * 2, r * 2)
+  }
+  // 大理石脉络
+  for (let i = 0; i < 12; i++) {
+    let x = rand() * 256 - 40
+    let y = rand() * 256
+    ctx.strokeStyle = rgba(i % 3 === 0 ? '#ffffff' : color2, i % 3 === 0 ? 0.4 : 0.50)
+    ctx.lineWidth = i % 4 === 0 ? 2 : 0.8 + rand()
+    ctx.beginPath()
+    ctx.moveTo(x, y)
+    for (let s = 0; s < 10; s++) {
+      const nx = x + 26 + rand() * 22
+      const ny = y + (rand() - 0.5) * 52
+      ctx.quadraticCurveTo(x + 18, y + (rand() - 0.5) * 30, nx, ny)
+      x = nx
+      y = ny
+    }
+    ctx.stroke()
+  }
+}
+
+function metalTexture(ctx: CanvasRenderingContext2D, color: string, color2: string, rand: () => number) {
+  ctx.fillStyle = color
+  ctx.fillRect(0, 0, 256, 256)
+  // 横向拉丝
+  for (let y = 0; y < 256; y++) {
+    const light = rand()
+    ctx.fillStyle = light > 0.55 ? rgba('#ffffff', (light - 0.55) * 0.42) : rgba(color2, (0.55 - light) * 0.75)
+    ctx.fillRect(0, y, 256, 1)
+  }
+  for (let i = 0; i < 26; i++) {
+    const y = rand() * 256
+    ctx.strokeStyle = rgba(i % 3 === 0 ? '#ffffff' : color2, 0.28)
+    ctx.lineWidth = 0.6 + rand()
+    ctx.beginPath()
+    ctx.moveTo(0, y)
+    ctx.lineTo(256, y + (rand() - 0.5) * 2)
+    ctx.stroke()
+  }
+  // 金属拉丝高光
+  const g = ctx.createLinearGradient(0, 0, 256, 256)
+  g.addColorStop(0, rgba('#ffffff', 0.28))
+  g.addColorStop(0.45, rgba('#ffffff', 0.02))
+  g.addColorStop(0.7, rgba('#ffffff', 0.18))
+  g.addColorStop(1, rgba('#000000', 0.08))
+  ctx.fillStyle = g
+  ctx.fillRect(0, 0, 256, 256)
+}
+
+function rattanTexture(ctx: CanvasRenderingContext2D, color: string, color2: string) {
+  ctx.fillStyle = color2
+  ctx.fillRect(0, 0, 256, 256)
+  const cell = 32
+  for (let gy = 0; gy < 8; gy++) {
+    for (let gx = 0; gx < 8; gx++) {
+      const horizontal = (gx + gy) % 2 === 0
+      const x = gx * cell + 2
+      const y = gy * cell + 2
+      const w = cell - 4
+      const h = cell - 4
+      const g = horizontal
+        ? ctx.createLinearGradient(0, y, 0, y + h)
+        : ctx.createLinearGradient(x, 0, x + w, 0)
+      g.addColorStop(0, color2)
+      g.addColorStop(0.5, color)
+      g.addColorStop(1, color2)
+      ctx.fillStyle = g
+      ctx.beginPath()
+      ctx.roundRect ? ctx.roundRect(x, y, w, h, 7) : ctx.rect(x, y, w, h)
+      ctx.fill()
+      ctx.strokeStyle = rgba('#000000', 0.28)
+      ctx.lineWidth = 1
+      ctx.stroke()
+      ctx.strokeStyle = rgba('#ffffff', 0.22)
+      ctx.lineWidth = 0.8
+      if (horizontal) {
+        ctx.beginPath(); ctx.moveTo(x + 4, y + h * 0.35); ctx.lineTo(x + w - 4, y + h * 0.35); ctx.stroke()
+      } else {
+        ctx.beginPath(); ctx.moveTo(x + w * 0.35, y + 4); ctx.lineTo(x + w * 0.35, y + h - 4); ctx.stroke()
+      }
+    }
+  }
+}
+
+function patternTexture(material: Material): THREE.CanvasTexture | undefined {
+  if (material.type === 'solid' || material.type === 'glass' || material.type === 'texture') return undefined
+  const color2 = material.color2 ?? material.color
+  const key = `${material.type}|${material.id}|${material.color}|${color2}`
   const cached = textureCache.get(key)
   if (cached) return cached
   const canvas = document.createElement('canvas')
   canvas.width = 256
   canvas.height = 256
-  const ctx = canvas.getContext('2d')!
-  ctx.fillStyle = material.color
-  ctx.fillRect(0, 0, 256, 256)
-  const grain = material.color2 ?? material.color
-  for (let i = 0; i < 70; i++) {
-    const y = (i / 70) * 256 + Math.sin(i * 1.7) * 3
-    ctx.strokeStyle = i % 3 === 0 ? grain : material.color
-    ctx.globalAlpha = 0.08 + (i % 4) * 0.035
-    ctx.lineWidth = 0.6 + (i % 5) * 0.5
-    ctx.beginPath()
-    ctx.moveTo(0, y)
-    for (let x = 0; x <= 256; x += 12) {
-      ctx.lineTo(x, y + Math.sin(x * 0.035 + i * 0.9) * 2.5)
-    }
-    ctx.stroke()
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return undefined
+  const rand = seeded(key)
+  switch (material.type) {
+    case 'wood': woodTexture(ctx, material.color, color2); break
+    case 'fabric': fabricTexture(ctx, material.color, color2, rand); break
+    case 'leather': leatherTexture(ctx, material.color, color2, rand); break
+    case 'marble': marbleTexture(ctx, material.color, color2, rand); break
+    case 'metal': metalTexture(ctx, material.color, color2, rand); break
+    case 'rattan': rattanTexture(ctx, material.color, color2); break
+    default: ctx.fillStyle = material.color; ctx.fillRect(0, 0, 256, 256)
   }
-  ctx.globalAlpha = 1
   const tex = new THREE.CanvasTexture(canvas)
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping
   tex.colorSpace = THREE.SRGBColorSpace
@@ -59,14 +259,14 @@ export interface ThreeMaterialProps {
 }
 
 export function materialProps(material: Material | undefined, wireframe = false): ThreeMaterialProps {
-  const m = material ?? { color: '#cccccc', roughness: 0.6, metalness: 0, opacity: 1, type: 'solid' as const }
+  const m: Material = material ?? { id: 'fallback', name: '默认', color: '#cccccc', roughness: 0.6, metalness: 0, opacity: 1, type: 'solid' }
   return {
     color: m.color,
     roughness: m.roughness,
     metalness: m.metalness,
     transparent: m.opacity < 1,
     opacity: m.opacity,
-    map: m.type === 'texture' ? customTexture(m) : m.type === 'wood' ? woodTexture(m) : undefined,
+    map: m.type === 'texture' ? customTexture(m) : patternTexture(m),
     side: THREE.DoubleSide,
     wireframe,
   }

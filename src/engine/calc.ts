@@ -468,13 +468,16 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
     }
   })
 
+  // 用户手动删除过的自动生成部件不再重新生成（除非重置结构或删除记录被清空）
+  const removed = new Set(cabinet.removedIds ?? [])
+
   return {
     ...cabinet,
     outline,
-    panels: panels.map(keepPanel),
-    doors: doors.map(keepDoor),
-    drawers: drawers.map(keepDrawer),
-    hardware: [...manualHardware, ...structureHardware],
+    panels: panels.map(keepPanel).filter((p) => !removed.has(p.id)),
+    doors: doors.map(keepDoor).filter((d) => !removed.has(d.id)),
+    drawers: drawers.map(keepDrawer).filter((d) => !removed.has(d.id)),
+    hardware: [...manualHardware, ...structureHardware].filter((h) => !removed.has(h.id)),
   }
 }
 

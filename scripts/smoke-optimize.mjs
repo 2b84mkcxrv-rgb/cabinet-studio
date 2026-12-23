@@ -64,22 +64,25 @@ try {
   if (widthAfter < 100) throw new Error(`负值宽度未被夹紧：${widthAfter}`)
   log('负值输入被夹紧，柜体宽度 =', widthAfter)
 
-  // === 3. 删除柜体弹确认（取消不删，确认才删，且可撤销） ===
+  // === 3. 删除弹窗：删除整个柜体需确认（取消不删，确认才删，且可撤销） ===
   const cabinetCount = () => page.evaluate(() => window.__store.getState().project?.cabinets.length ?? 0)
   await page.evaluate(() => window.__store.getState().selectPart(null))
   await page.waitForTimeout(150)
   let dialogs = 0
-  page.once('dialog', (d) => { dialogs++; d.dismiss() })
   const c0 = await cabinetCount()
   await page.locator('.toolbar [title="删除"]').click()
+  await page.waitForSelector('.delete-modal')
+  page.once('dialog', (d) => { dialogs++; d.dismiss() })
+  await page.locator('.delete-modal').getByRole('button', { name: '删除整个柜体' }).click()
   await page.waitForTimeout(250)
-  if (dialogs !== 1) throw new Error('删除柜体未弹出确认对话框')
+  if (dialogs !== 1) throw new Error('删除整个柜体未弹出确认对话框')
   if (await cabinetCount() !== c0) throw new Error('取消确认后柜体仍被删除')
-  await page.once('dialog', (d) => { dialogs++; d.accept() })
-  await page.locator('.toolbar [title="删除"]').click()
+  page.once('dialog', (d) => { dialogs++; d.accept() })
+  await page.locator('.delete-modal').getByRole('button', { name: '删除整个柜体' }).click()
   await page.waitForTimeout(300)
   if (await cabinetCount() !== c0 - 1) throw new Error('确认后柜体未删除')
-  log('删除柜体：取消保留、确认删除')
+  if (await page.locator('.delete-modal').count()) throw new Error('删除整个柜体后弹窗未关闭')
+  log('删除弹窗：删除整个柜体取消保留、确认删除')
 
   await blur(page)
   await page.keyboard.press('Control+Z')
