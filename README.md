@@ -71,29 +71,20 @@ BASE_URL=http://127.0.0.1:4173/cabinet-studio/ npm run test:e2e   # 测生产构
 
 七套端到端脚本覆盖：首页/3D/2D/保存恢复/导出面板，形状与门板抽屉五金动画，全部图纸清单导出与 JSON 回导，猫爬架/猫城堡/金属支架工具，手机 390×844、平板 820×1180、电脑 1440×900 三种视口（含横向溢出与 3D 实体像素断言），优化专项（中文板件类型、输入下限夹紧、删除二次确认、返回首页落盘、快捷键、拖动只记一条历史且可撤销），以及文字说明专项（部件/柜体/独立标注、模板、3D 精灵渲染、2D 五视图显示与点选、拖动与撤销、复制重映射、CSV/JSON/PDF/PNG 导出、刷新恢复、手机端抽屉）。
 
-## 发布到 GitHub Pages（上线）
+## 部署上线（GitHub Pages / AtomGit Pages）
 
-项目已按 GitHub 账号 `2b84mkcxrv-rgb` 的 `cabinet-studio` 仓库配置好，Vite base 固定为 `/cabinet-studio/`，并通过 GitHub Actions 自动测试、构建、部署。
+项目已按仓库名 `cabinet-studio`、子路径 `/cabinet-studio/` 配置好，两种托管都支持，详细图文步骤见 **[DEPLOY.md](DEPLOY.md)**。两个平台都要求：仓库名必须是 `cabinet-studio`，仓库必须公开。
 
-1. 打开 https://github.com/new 新建仓库：
-   - **Repository name** 填 `cabinet-studio`（必须同名）
-   - 选择 **Public**
-   - 不要勾选 Add a README / .gitignore / license（必须是空仓库）
-   - 点击 **Create repository**
-2. 回到项目文件夹 `C://尚硕//side//柜子//cabinet-studio`，双击 **`push-to-github.bat`**：
-   - 弹出 GitHub 登录窗口时按提示登录并授权；
-   - 看到 `Push succeeded!` 即推送成功。
-   - 也可以手动执行：`git remote add origin https://github.com/2b84mkcxrv-rgb/cabinet-studio.git`，再 `git push -u origin main`。
-3. 打开 https://github.com/2b84mkcxrv-rgb/cabinet-studio/settings/pages ，把 **Build and deployment → Source** 选为 **GitHub Actions**。
-4. 打开 https://github.com/2b84mkcxrv-rgb/cabinet-studio/actions 查看进度。`deploy` 变绿后访问：
+| 平台 | 地址 | 怎么做 | 后续更新 |
+| --- | --- | --- | --- |
+| GitHub Pages | `https://2b84mkcxrv-rgb.github.io/cabinet-studio/` | 建空仓库 `cabinet-studio` → 双击 `push-to-github.bat` → Pages 的 Source 选 **GitHub Actions** | 再双击 `push-to-github.bat`，Actions 自动测试、构建、部署 |
+| AtomGit Pages | `https://<你的AtomGit用户名>.atomgit.net/cabinet-studio/` | AtomGit 建公开仓库 `cabinet-studio` → 生成访问令牌（Repository 读写）→ 双击 `publish-to-atomgit.bat` → 仓库 设置 → Pages 启用并选择 `pages` 分支 | 再双击 `publish-to-atomgit.bat`（自动打包并覆盖 `pages` 分支） |
 
-```
-https://2b84mkcxrv-rgb.github.io/cabinet-studio/
-```
+说明：
 
-首次部署约 1–2 分钟。若 Actions 报 “Get Pages site failed / Pages not enabled”，回到第 3 步设置 Source 后点 **Re-run jobs** 即可。之后每次修改代码，提交并推送，Actions 会自动重新测试、构建、部署。
-
-> 如果仓库名不是 `cabinet-studio`，或换了 GitHub 账号，需要同步修改 `vite.config.ts` 中的 `base` 路径和 `push-to-github.bat` 里的用户名。
+- GitHub 侧使用 `origin` 远端，由 `.github/workflows/deploy.yml` 在云端自动测试、构建、发布；AtomGit 侧使用 `atomgit` 远端，脚本把源码推到 `main`、把打包成品推到 `pages` 分支由平台直接托管，两者互不影响。
+- 本机没有全局 Node / npm 也没关系：`push-to-github.bat`、`publish-to-atomgit.bat`、`start-local.bat` 都会自己查找需要的 Node / PortableGit，不依赖系统 PATH 里的 npm。
+- 若更换 GitHub 账号或仓库名不是 `cabinet-studio`，需要同步修改 `vite.config.ts` 的 `base` 和两个推送脚本。
 
 ## 数据与安全
 
