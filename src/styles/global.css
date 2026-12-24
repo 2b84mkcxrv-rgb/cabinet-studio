@@ -587,6 +587,13 @@ a { color: inherit; }
   font-size: 12px; pointer-events: none; border: 1px solid rgba(255, 90, 60, .5);
   white-space: nowrap; max-width: 92%; overflow: hidden; text-overflow: ellipsis;
 }
+.add-overlay { position: absolute; inset: 0; z-index: 5; cursor: copy; touch-action: none; }
+.add-overlay-hint {
+  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+  background: rgba(15, 17, 21, .82); color: #cfe4ff; padding: 8px 16px; border-radius: 9px;
+  font-size: 12px; pointer-events: none; border: 1px solid rgba(77, 163, 255, .55);
+  white-space: nowrap; max-width: 92%; overflow: hidden; text-overflow: ellipsis;
+}
 @media (max-width: 900px) {
   .scope-switch .scope-label { display: none; }
 }
@@ -594,6 +601,7 @@ a { color: inherit; }
   .tool-options button { font-size: 10px; padding: 0 6px; }
   .view-tabs .scope-switch button { padding: 0 7px; font-size: 11px; }
   .cut-overlay-hint { font-size: 11px; white-space: normal; text-align: center; width: 82%; }
+  .add-overlay-hint { font-size: 11px; white-space: normal; text-align: center; width: 86%; }
 }
 
 @media (max-width: 1180px) {

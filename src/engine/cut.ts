@@ -1,4 +1,4 @@
-import type { Cabinet, Panel, Vec3 } from '../types'
+import type { Cabinet, Panel, Project, Vec3 } from '../types'
 
 export type CutPlane = 'front' | 'top' | 'side'
 
@@ -56,9 +56,10 @@ function snapValue(value: number, step?: number): number {
   return Math.round(value / step) * step
 }
 
+/** 只支持未旋转的板件（旋转过的板件其局部轴与切割线方向不一致，直线无法直接表达） */
 function isAxisAligned(panel: Panel): boolean {
   const [rx, ry, rz] = panel.rotation
-  return Math.abs(rx) < 1e-3 && Math.abs(Math.abs(ry) - Math.round(Math.abs(ry) / (Math.PI / 2)) * (Math.PI / 2)) < 1e-3 && Math.abs(rz) < 1e-3
+  return Math.abs(rx) < 1e-3 && Math.abs(ry) < 1e-3 && Math.abs(rz) < 1e-3
 }
 
 /**
@@ -134,4 +135,89 @@ export function cutCabinetPanels(cabinet: Cabinet, spec: CutSpec, options: CutOp
     pieces,
     created,
   }
+}
+
+export interface CutJob {
+  cabinetId: string
+  /** 该柜体局部坐标下的切割线 */
+  spec: CutSpec
+}
+
+export interface ApplyCutResult {
+  cabinets: Cabinet[]
+  /** 被一分为二的原板件数量 */
+  pieces: number
+  /** 发生变化的柜体 id */
+  changed: string[]
+}
+
+/**
+ * 一次操作里对多个柜体（含自由拼装区）分别执行切割。返回新的 cabinets 数组与总切割数量。
+ * 没有任何板件被切中时原样返回原数组。
+ */
+export function applyCutJobs(cabinets: Cabinet[], jobs: CutJob[], options: CutOptions = {}): ApplyCutResult {
+  if (!jobs.length) return { cabinets, pieces: 0, changed: [] }
+  const byId = new Map(jobs.map((j) => [j.cabinetId, j.spec]))
+  const changed: string[] = []
+  let pieces = 0
+  const next = cabinets.map((cab) => {
+    const spec = byId.get(cab.id)
+    if (!spec) return cab
+    const res = cutCabinetPanels(cab, spec, options)
+    if (res.pieces === 0) return cab
+    pieces += res.pieces
+    changed.push(cab.id)
+    return res.cabinet
+  })
+  return pieces > 0 ? { cabinets: next, pieces, changed } : { cabinets, pieces: 0, changed: [] }
+}
+
+/** 只统计会切中多少块板件（用于拖动时的切割预览，不实际修改数据） */
+export function countCutPieces(cabinets: Cabinet[], jobs: CutJob[], onlyPanelId?: string): number {
+  if (!jobs.length) return 0
+  const byId = new Map(jobs.map((j) => [j.cabinetId, j.spec]))
+  let pieces = 0
+  for (const cab of cabinets) {
+    const spec = byId.get(cab.id)
+    if (!spec) continue
+    pieces += cutCabinetPanels(cab, spec, { onlyPanelId, makeId: () => '' }).pieces
+  }
+  return pieces
+}
+
+/**
+ * 把「世界坐标」的切割线换算为每个柜体局部坐标的切割任务（3D 视图用）。
+ * 世界坐标系：x 向右、y 向上（地面为 0）、z 向前，单位 mm。自由拼装区 position=0，局部坐标即世界坐标。
+ * 水平旋转过的柜体暂不参与（其局部轴与切割方向不一致）。
+ */
+export function buildWorldCutJobs(cabinets: Cabinet[], spec: CutSpec): CutJob[] {
+  const step = spec.snap ?? 0
+  const coord = step > 0 ? Math.round(spec.coord / step) * step : spec.coord
+  const { u, v } = AXIS[spec.plane]
+  const cutAxis = spec.orientation === 'horizontal' ? v : u
+  const alongAxis = spec.orientation === 'horizontal' ? u : v
+  const jobs: CutJob[] = []
+  for (const cab of cabinets) {
+    if (!cab.visible || Math.abs(cab.rotationY) > 1e-3) continue
+    jobs.push({
+      cabinetId: cab.id,
+      spec: {
+        plane: spec.plane,
+        orientation: spec.orientation,
+        coord: coord - cab.position[cutAxis],
+        span: spec.span
+          ? [spec.span[0] - cab.position[alongAxis], spec.span[1] - cab.position[alongAxis]]
+          : undefined,
+      },
+    })
+  }
+  return jobs
+}
+
+/**
+ * 沿一条世界坐标直线一次切割工程里所有柜体与自由拼装区（正视图 / 3D 用）。
+ * 未选板件时切线穿过的板件全部一分为二；onlyPanelId 存在时只切该板件。
+ */
+export function cutProjectAtWorld(project: Project, spec: CutSpec, options: CutOptions = {}): ApplyCutResult {
+  return applyCutJobs(project.cabinets, buildWorldCutJobs(project.cabinets, spec), options)
 }

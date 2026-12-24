@@ -1,4 +1,4 @@
-import type { Cabinet, Panel, Vec3 } from '../types'
+import type { AddBoardKind, Cabinet, Panel, Vec3 } from '../types'
 import { clamp } from './geometry'
 import { getRule } from './calc'
 
@@ -70,6 +70,79 @@ export function createManualBoard(
     locked: false,
     customized: true,
   }
+}
+
+export interface FreeBoardOptions {
+  /** 板厚 mm */
+  thickness: number
+  materialId: string
+  /** 位置吸附步长 mm */
+  snap?: number
+  /** 已存在的板件名称，用于自动编号 */
+  existingNames?: string[]
+  /** 不自动编号时直接指定名称 */
+  name?: string
+}
+
+const FREE_BOARD_DEFAULTS: Record<AddBoardKind, { label: string; kind: Panel['kind'] }> = {
+  shelf: { label: '自由层板', kind: 'fixedShelf' },
+  divider: { label: '自由竖板', kind: 'divider' },
+  board: { label: '背景板', kind: 'back' },
+}
+
+/**
+ * 创建一块自由板件（不依赖任何柜体，可放在场景任意位置）：
+ * - shelf：水平木板，默认 600×T×400，放在落点表面之上（落点为板件上表面中心）
+ * - divider：立起来的竖板，默认 T×800×400，落点为底边中点
+ * - board：大立板 / 背景板，默认 1200×1500×T（板面朝向 z），落点为底边中点
+ * point 为世界坐标（mm）：x 向右、y 向上（地面为 0）、z 向前。x/z 吸附到网格，y 保持贴合落点表面。
+ */
+export function createFreeBoard(kind: AddBoardKind, point: Vec3, id: string, options: FreeBoardOptions): Panel {
+  const T = Math.max(3, options.thickness)
+  const snap = options.snap ?? 0
+  const sx = snapValue(point[0], snap)
+  const sz = snapValue(point[2], snap)
+  const surfaceY = Math.max(0, point[1])
+  const def = FREE_BOARD_DEFAULTS[kind] ?? FREE_BOARD_DEFAULTS.shelf
+  let size: Vec3
+  let position: Vec3
+  if (kind === 'divider') {
+    size = [T, 800, 400]
+    position = [sx, surfaceY + 400, sz]
+  } else if (kind === 'board') {
+    size = [1200, 1500, T]
+    position = [sx, surfaceY + 750, sz]
+  } else {
+    size = [600, T, 400]
+    position = [sx, surfaceY + T / 2, sz]
+  }
+  const names = options.existingNames ?? []
+  const count = options.name ? 0 : names.filter((n) => n.startsWith(def.label)).length + 1
+  return {
+    id,
+    kind: def.kind,
+    name: options.name ?? `${def.label} ${count}`,
+    size,
+    position,
+    rotation: [0, 0, 0],
+    thickness: T,
+    materialId: options.materialId,
+    visible: true,
+    locked: false,
+    customized: true,
+  }
+}
+
+/**
+ * 自由移动：沿某个轴移动 delta（mm），结果按 snapStep 吸附到网格。
+ * axis: 0=X 宽度方向，1=Y 高度方向，2=Z 深度方向。
+ */
+export function moveBox(position: Vec3, axis: 0 | 1 | 2, delta: number, snapStep = 0): Vec3 {
+  const next = [...position] as Vec3
+  let v = position[axis] + delta
+  if (snapStep > 0) v = Math.round(v / snapStep) * snapStep
+  next[axis] = v
+  return next
 }
 
 export interface BoxResizeResult {

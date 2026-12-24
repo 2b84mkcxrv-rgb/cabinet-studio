@@ -273,6 +273,11 @@ export interface Cabinet {
   removedIds?: string[]
   visible: boolean
   locked: boolean
+  /**
+   * 自由拼装区（工作台）：不按规则生成任何板件，只承载用户自由添加/摆放的板件、五金、标注等；
+   * 全局只创建一个，作为「像画画一样用板件自己拼」的容器。
+   */
+  freeform?: boolean
 }
 
 export interface ProjectSettings {
@@ -316,5 +321,5 @@ export type ViewMode = '3d' | 'front' | 'side' | 'top' | 'structure' | 'outline'
 export type ToolMode = 'select' | 'move' | 'rotate' | 'openclose' | 'add' | 'cut'
 /** 点击选择目标：part=选中单个板件/门板/抽屉/五金，whole=选中整个柜体 */
 export type SelectScope = 'part' | 'whole'
-/** 加板工具添加的板件类型 */
-export type AddBoardKind = 'shelf' | 'divider'
+/** 加板工具添加的板件类型：shelf=层板/水平木板，divider=竖板/竖隔板，board=背景板/大立板 */
+export type AddBoardKind = 'shelf' | 'divider' | 'board'

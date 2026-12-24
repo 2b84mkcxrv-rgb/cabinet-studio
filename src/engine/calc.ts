@@ -152,6 +152,19 @@ function shelfYPositions(count: number, bottom: number, top: number, layout: Cab
 
 /** 根据柜体参数与规则，重新计算全部板件、门板、抽屉。保留用户的材质/开合/可见性设置。 */
 export function calculateCabinet(cabinet: Cabinet): Cabinet {
+  // 自由拼装区：不按任何规则重建，所有板件/五金/标注都是用户自由添加的，始终原样保留
+  if (cabinet.freeform) {
+    return {
+      ...cabinet,
+      outline: cabinet.outline?.length ? cabinet.outline : shapeOutline('oneLine', cabinet.width, cabinet.depth),
+      panels: cabinet.panels,
+      doors: cabinet.doors,
+      drawers: cabinet.drawers,
+      hardware: cabinet.hardware,
+      annotations: cabinet.annotations ?? [],
+      removedIds: cabinet.removedIds ?? [],
+    }
+  }
   const rule = getRule(cabinet.ruleId)
   const W = cabinet.width
   const H = cabinet.height

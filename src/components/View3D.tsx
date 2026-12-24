@@ -7,7 +7,10 @@ import type { AddBoardKind, Annotation, Cabinet, Door, Drawer, Hardware, Materia
 import { mmToM } from '../engine/geometry'
 import { resolveAnnotation } from '../engine/annotations'
 import { resizeBox, resizeCabinetBox } from '../engine/edit'
+import { buildWorldCutJobs, countCutPieces } from '../engine/cut'
+import type { CutSpec } from '../engine/cut'
 import { findMaterial } from '../data/materials'
+import { FREEFORM_SIZE } from '../data/factory'
 import { makeExtrudeGeometry, materialProps } from '../utils/threeMaterials'
 import type { ThreeMaterialProps } from '../utils/threeMaterials'
 import { createLabelTexture } from '../utils/labelTexture'
@@ -30,6 +33,138 @@ function worldToCabinetLocal(cabinet: Cabinet, point: THREE.Vector3): [number, n
 
 function clickDelta(e: { delta?: number }): number {
   return typeof e.delta === 'number' ? e.delta : 0
+}
+
+const SNAP = (v: number, step: number) => (step > 0 ? Math.round(v / step) * step : v)
+
+/** 由屏幕坐标构造世界射线（米） */
+function rayFromClient(clientX: number, clientY: number, camera: THREE.Camera, canvas: HTMLCanvasElement): THREE.Ray | null {
+  const rect = canvas.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return null
+  const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+  const raycaster = new THREE.Raycaster()
+  raycaster.setFromCamera(ndc, camera)
+  return raycaster.ray.clone()
+}
+
+function rayGround(ray: THREE.Ray): THREE.Vector3 | null {
+  if (Math.abs(ray.direction.y) < 1e-5) return null
+  const t = -ray.origin.y / ray.direction.y
+  if (t <= 0) return null
+  return ray.origin.clone().addScaledVector(ray.direction, t)
+}
+
+interface PanelHit {
+  point: THREE.Vector3
+  cabinet: Cabinet
+  panel: Panel
+}
+
+/** 用数据（板件 OBB）做射线拾取，不依赖渲染细节；返回最近命中的板件表面点（世界坐标，米） */
+function pickPanelAlongRay(cabinets: Cabinet[], ray: THREE.Ray): PanelHit | null {
+  let best: PanelHit | null = null
+  let bestDist = Infinity
+  const unit = new THREE.Vector3(1, 1, 1)
+  const euler = new THREE.Euler()
+  const worldPos = new THREE.Vector3()
+  const worldQuat = new THREE.Quaternion()
+  const mat = new THREE.Matrix4()
+  const inv = new THREE.Matrix4()
+  const rayLocal = new THREE.Ray()
+  const box = new THREE.Box3()
+  const localHit = new THREE.Vector3()
+  const worldHit = new THREE.Vector3()
+  const qCab = new THREE.Quaternion()
+  for (const cab of cabinets) {
+    if (!cab.visible) continue
+    qCab.setFromAxisAngle(Y_AXIS, cab.rotationY)
+    for (const p of cab.panels) {
+      if (!p.visible) continue
+      worldPos.set(mmToM(p.position[0]), mmToM(p.position[1]), mmToM(p.position[2]))
+      euler.set(p.rotation[0], p.rotation[1], p.rotation[2])
+      const qPart = new THREE.Quaternion().setFromEuler(euler)
+      worldQuat.copy(qCab).multiply(qPart)
+      worldPos.applyAxisAngle(Y_AXIS, cab.rotationY).add(new THREE.Vector3(mmToM(cab.position[0]), mmToM(cab.position[1]), mmToM(cab.position[2])))
+      mat.compose(worldPos, worldQuat, unit)
+      inv.copy(mat).invert()
+      rayLocal.origin.copy(ray.origin).applyMatrix4(inv)
+      rayLocal.direction.copy(ray.direction).transformDirection(inv)
+      box.set(
+        new THREE.Vector3(-mmToM(p.size[0]) / 2, -mmToM(p.size[1]) / 2, -mmToM(p.size[2]) / 2),
+        new THREE.Vector3(mmToM(p.size[0]) / 2, mmToM(p.size[1]) / 2, mmToM(p.size[2]) / 2),
+      )
+      if (rayLocal.intersectBox(box, localHit)) {
+        const dist = rayLocal.origin.distanceTo(localHit)
+        if (dist < bestDist) {
+          bestDist = dist
+          worldHit.copy(localHit).applyMatrix4(mat)
+          best = { point: worldHit.clone(), cabinet: cab, panel: p }
+        }
+      }
+    }
+  }
+  return best
+}
+
+/** 世界坐标点是否落在某个普通柜体（非自由区）的包围盒内 */
+function cabinetAtWorld(cabinets: Cabinet[], point: THREE.Vector3): Cabinet | null {
+  for (const c of cabinets) {
+    if (!c.visible || c.freeform || Math.abs(c.rotationY) > 1e-3) continue
+    const local = worldToCabinetLocal(c, point)
+    if (local[0] >= -1 && local[0] <= c.width + 1 && local[1] >= -1 && local[1] <= c.height + 1 && local[2] >= -1 && local[2] <= c.depth + 1) return c
+  }
+  return null
+}
+
+type CutPlane3D = 'front' | 'side' | 'top'
+
+/** 根据当前镜头朝向选择切割平面：正面看→front(x/y)，侧面看→side(z/y)，俯视看→top(x/z) */
+function chooseCutPlane(camera: THREE.Camera): CutPlane3D {
+  const dir = new THREE.Vector3()
+  camera.getWorldDirection(dir)
+  if (Math.abs(dir.y) > 0.72) return 'top'
+  if (Math.abs(dir.x) > Math.abs(dir.z)) return 'side'
+  return 'front'
+}
+
+interface CutBuild3D {
+  spec: CutSpec
+  orientation: 'horizontal' | 'vertical'
+  p1: THREE.Vector3
+  p2: THREE.Vector3
+}
+
+/** 把一次世界坐标拖动换算为自动吸附水平/竖直的切割线（世界坐标 mm） */
+function buildCut3D(start: THREE.Vector3, cur: THREE.Vector3, plane: CutPlane3D, step: number): CutBuild3D {
+  const sm: [number, number, number] = [start.x * 1000, start.y * 1000, start.z * 1000]
+  const cm: [number, number, number] = [cur.x * 1000, cur.y * 1000, cur.z * 1000]
+  const uAxis = plane === 'side' ? 2 : 0
+  const vAxis = plane === 'top' ? 2 : 1
+  const su = sm[uAxis], sv = sm[vAxis], cu = cm[uAxis], cv = cm[vAxis]
+  if (Math.abs(cu - su) >= Math.abs(cv - sv)) {
+    const coord = SNAP((sv + cv) / 2, step)
+    const span: [number, number] = [Math.min(su, cu), Math.max(su, cu)]
+    const a = [...sm] as Vec3, b = [...sm] as Vec3
+    a[uAxis] = span[0]; b[uAxis] = span[1]
+    a[vAxis] = coord; b[vAxis] = coord
+    return {
+      spec: { plane, orientation: 'horizontal', coord, span, snap: step },
+      orientation: 'horizontal',
+      p1: new THREE.Vector3(mmToM(a[0]), mmToM(a[1]), mmToM(a[2])),
+      p2: new THREE.Vector3(mmToM(b[0]), mmToM(b[1]), mmToM(b[2])),
+    }
+  }
+  const coord = SNAP((su + cu) / 2, step)
+  const span: [number, number] = [Math.min(sv, cv), Math.max(sv, cv)]
+  const a = [...sm] as Vec3, b = [...sm] as Vec3
+  a[uAxis] = coord; b[uAxis] = coord
+  a[vAxis] = span[0]; b[vAxis] = span[1]
+  return {
+    spec: { plane, orientation: 'vertical', coord, span, snap: step },
+    orientation: 'vertical',
+    p1: new THREE.Vector3(mmToM(a[0]), mmToM(a[1]), mmToM(a[2])),
+    p2: new THREE.Vector3(mmToM(b[0]), mmToM(b[1]), mmToM(b[2])),
+  }
 }
 
 interface DragState {
@@ -69,9 +204,13 @@ function useDragHandlers() {
         d.moved = true
         beginDrag()
       }
-      const scale = camera.position.length() * 0.0012
+      // 板件位置单位是 mm：按镜头距离换算「每像素约多少毫米」，拖动 60px 约移动 0.5m 左右
+      const scale = camera.position.length() * 1.2
+      const step = useStore.getState().project?.settings.snap ?? 1
       if (tool === 'move') {
-        const next: [number, number, number] = [d.original[0] + dx * scale, d.original[1], d.original[2] - dy * scale]
+        const raw: [number, number, number] = [d.original[0] + dx * scale, d.original[1], d.original[2] - dy * scale]
+        // 板件 / 柜体 / 五金按网格吸附，文字说明自由摆放
+        const next: [number, number, number] = d.target === 'annotation' ? raw : [SNAP(raw[0], step), raw[1], SNAP(raw[2], step)]
         if (d.target === 'cabinet') liveUpdateCabinet(d.cabinetId, { position: next })
         else if (d.target === 'panel') liveUpdatePart(d.cabinetId, 'panel', d.partId, { position: next })
         else if (d.target === 'hardware') liveUpdatePart(d.cabinetId, 'hardware', d.partId, { position: next })
@@ -706,7 +845,7 @@ function ResizeGizmo({ cabinet }: { cabinet: Cabinet }) {
 
   if (!cabinet.visible || tool !== 'select') return null
   let target: ResizeTarget | null = null
-  if (selectScope === 'whole' && selectedCabinetId === cabinet.id && !cabinet.locked) {
+  if (selectScope === 'whole' && selectedCabinetId === cabinet.id && !cabinet.locked && !cabinet.freeform) {
     target = {
       type: 'cabinet', id: cabinet.id,
       center: [cabinet.width / 2, cabinet.height / 2, cabinet.depth / 2],
@@ -750,6 +889,168 @@ function ResizeGizmo({ cabinet }: { cabinet: Cabinet }) {
   )
 }
 
+type MoveKind = 'panel' | 'door' | 'drawer' | 'hardware' | 'cabinet'
+
+interface MoveTarget {
+  kind: MoveKind
+  id: string
+  center: Vec3
+  size: Vec3
+}
+
+interface MoveDragState extends MoveTarget {
+  cabinetId: string
+  axis: 0 | 1 | 2
+  sign: 1 | -1
+  startClientX: number
+  startClientY: number
+  ux: number
+  uy: number
+  pixPerM: number
+  original: Vec3
+  moved: boolean
+}
+
+/** 移动工具下的 6 向移动手柄：红=X、绿=Y（上下）、蓝=Z，用笔拖圆点沿轴移动选中部件 */
+function MoveGizmo({ cabinet }: { cabinet: Cabinet }) {
+  const camera = useThree((s) => s.camera)
+  const gl = useThree((s) => s.gl)
+  const selection = useStore((s) => s.selection)
+  const selectScope = useStore((s) => s.selectScope)
+  const selectedCabinetId = useStore((s) => s.selectedCabinetId)
+  const tool = useStore((s) => s.tool)
+  const controls = useThree((s) => s.controls) as { enabled: boolean } | null
+  const controlsRef = useRef(controls)
+  controlsRef.current = controls
+  const cameraRef = useRef(camera)
+  cameraRef.current = camera
+  const dragRef = useRef<MoveDragState | null>(null)
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current
+      if (!d) return
+      const movedPx = Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY)
+      if (!d.moved) {
+        if (movedPx < 3) return
+        d.moved = true
+        useStore.getState().beginDrag()
+      }
+      const dx = e.clientX - d.startClientX
+      const dy = e.clientY - d.startClientY
+      const alongPx = dx * d.ux + dy * d.uy
+      const deltaMm = (alongPx / Math.max(0.0001, d.pixPerM)) * 1000 * d.sign
+      const s = useStore.getState()
+      const step = s.project?.settings.snap ?? 1
+      const next = [...d.original] as Vec3
+      next[d.axis] = SNAP(d.original[d.axis] + deltaMm, step)
+      if (d.kind === 'cabinet') s.liveUpdateCabinet(d.cabinetId, { position: next })
+      else s.liveUpdatePartSize(d.cabinetId, d.kind, d.id, { position: next })
+    }
+    const onUp = () => {
+      const d = dragRef.current
+      dragRef.current = null
+      if (controlsRef.current) controlsRef.current.enabled = true
+      if (d?.moved) useStore.getState().commitDrag()
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+  }, [])
+
+  const onStart = (e: ThreeEvent<PointerEvent>, target: MoveTarget, axis: 0 | 1 | 2, sign: 1 | -1) => {
+    e.stopPropagation()
+    if (controlsRef.current) controlsRef.current.enabled = false
+    const cam = cameraRef.current
+    const rect = gl.domElement.getBoundingClientRect()
+    const localCenter = new THREE.Vector3(mmToM(target.center[0]), mmToM(target.center[1]), mmToM(target.center[2]))
+    if (target.kind !== 'cabinet') localCenter.applyAxisAngle(Y_AXIS, cabinet.rotationY)
+    const world = localCenter.add(new THREE.Vector3(mmToM(cabinet.position[0]), mmToM(cabinet.position[1]), mmToM(cabinet.position[2])))
+    const axisWorld = new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0).applyAxisAngle(Y_AXIS, cabinet.rotationY)
+    const p0 = world.clone().project(cam)
+    const p1 = world.clone().add(axisWorld.clone().multiplyScalar(0.25)).project(cam)
+    const sdx = ((p1.x - p0.x) * rect.width) / 2
+    const sdy = (-(p1.y - p0.y) * rect.height) / 2
+    const norm = Math.hypot(sdx, sdy)
+    let ux = 0, uy = -1, pixPerM: number
+    if (norm > 1.5) {
+      ux = sdx / norm
+      uy = sdy / norm
+      pixPerM = norm / 0.25
+    } else {
+      const dist = cam.position.distanceTo(world)
+      const fov = (cam as THREE.PerspectiveCamera).fov ?? 45
+      pixPerM = rect.height / (2 * Math.max(0.2, dist) * Math.tan((fov * Math.PI) / 360))
+    }
+    dragRef.current = {
+      ...target,
+      cabinetId: cabinet.id,
+      axis,
+      sign,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      ux,
+      uy,
+      pixPerM,
+      original: [...target.center] as Vec3,
+      moved: false,
+    }
+  }
+
+  if (!cabinet.visible || tool !== 'move') return null
+  let target: MoveTarget | null = null
+  if (selectScope === 'whole') {
+    if (selectedCabinetId === cabinet.id && !cabinet.freeform && !cabinet.locked) {
+      target = {
+        kind: 'cabinet', id: cabinet.id,
+        center: [cabinet.width / 2, cabinet.height / 2, cabinet.depth / 2],
+        size: [cabinet.width, cabinet.height, cabinet.depth],
+      }
+    }
+  } else if (selection && selection.kind !== 'annotation') {
+    if (selection.kind === 'panel') {
+      const p = cabinet.panels.find((x) => x.id === selection.id)
+      if (p && !p.locked && p.visible) target = { kind: 'panel', id: p.id, center: p.position, size: p.size }
+    } else if (selection.kind === 'door') {
+      const d = cabinet.doors.find((x) => x.id === selection.id)
+      if (d && d.visible) target = { kind: 'door', id: d.id, center: d.position, size: d.size }
+    } else if (selection.kind === 'drawer') {
+      const d = cabinet.drawers.find((x) => x.id === selection.id)
+      if (d && d.visible) target = { kind: 'drawer', id: d.id, center: d.position, size: d.size }
+    } else if (selection.kind === 'hardware') {
+      const h = cabinet.hardware.find((x) => x.id === selection.id)
+      if (h && h.visible) target = { kind: 'hardware', id: h.id, center: h.position, size: h.size }
+    }
+  }
+  if (!target) return null
+  const offset = Math.max(target.size[0], target.size[1], target.size[2]) / 2 + 150
+  const radius = target.kind === 'cabinet' ? 0.085 : 0.07
+  const handles: Array<{ key: string; pos: Vec3; axis: 0 | 1 | 2; sign: 1 | -1 }> = []
+  for (const axis of [0, 1, 2] as const) {
+    for (const sign of [-1, 1] as const) {
+      const pos = [...target.center] as Vec3
+      pos[axis] += sign * offset
+      handles.push({ key: `${axis}${sign > 0 ? '+' : '-'}`, pos, axis, sign })
+    }
+  }
+  return (
+    <group>
+      {handles.map((h) => (
+        <mesh key={h.key} position={v3(h.pos)} renderOrder={31} frustumCulled={false}
+          onPointerDown={(e) => onStart(e, target!, h.axis, h.sign)}>
+          <sphereGeometry args={[radius, 14, 10]} />
+          <meshBasicMaterial color={AXIS_COLORS[h.axis]} depthTest={false} transparent opacity={0.92} toneMapped={false} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
 function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, startDrag }: {
   cabinet: Cabinet
   materials: Material[]
@@ -766,8 +1067,16 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
     if (clickDelta(e) > 6) return
     const s = useStore.getState()
     if (s.tool === 'add') {
-      // 点柜体内部任意位置：按落点加层板或竖隔板
+      // 点板件表面：正常柜体内加柜内层板/隔板；自由板件或「背景板」则按落点加自由板
       const local = worldToCabinetLocal(cabinet, e.point)
+      if (cabinet.freeform) {
+        s.addFreeBoard(s.addKind, local, { keepTool: true })
+        return
+      }
+      if (s.addKind === 'board') {
+        s.addFreeBoard('board', [e.point.x * 1000, e.point.y * 1000, e.point.z * 1000], { keepTool: true })
+        return
+      }
       s.addBoardAt(cabinet.id, s.addKind, { x: local[0], y: local[1] })
       return
     }
@@ -827,7 +1136,7 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
           }}
           startDrag={startDrag} />
       ))}
-      {wholeSelected && tool !== 'cut' && (
+      {wholeSelected && !cabinet.freeform && tool !== 'cut' && (
         <mesh position={[mmToM(cabinet.width / 2), mmToM(cabinet.height / 2), mmToM(cabinet.depth / 2)]} raycast={() => null}>
           <boxGeometry args={[mmToM(cabinet.width + 24), mmToM(cabinet.height + 24), mmToM(cabinet.depth + 24)]} />
           <meshBasicMaterial transparent opacity={0} depthWrite={false} />
@@ -835,6 +1144,7 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
         </mesh>
       )}
       <ResizeGizmo cabinet={cabinet} />
+      <MoveGizmo cabinet={cabinet} />
     </group>
   )
 }
@@ -880,60 +1190,47 @@ function Scene({ cameraRef }: { cameraRef: CameraRef }) {
   )
 }
 
-interface CutPreview3D { x1: number; y1: number; x2: number; y2: number; orientation: 'horizontal' | 'vertical' }
+interface CutPreview3D {
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  orientation: 'horizontal' | 'vertical'
+  count: number
+}
+
 interface CutDrag3D {
-  cabinetId: string
-  startLocal: [number, number]
+  start: THREE.Vector3
+  plane: THREE.Plane
+  planeKind: CutPlane3D
   startClientX: number
   startClientY: number
   moved: boolean
-}
-
-function snapVal(value: number, step: number): number {
-  if (!step || step <= 0) return value
-  return Math.round(value / step) * step
 }
 
 export function View3D() {
   const tool = useStore((s) => s.tool)
   const selectScope = useStore((s) => s.selectScope)
   const addKind = useStore((s) => s.addKind)
-  const selectedCabinetId = useStore((s) => s.selectedCabinetId)
+  const selection = useStore((s) => s.selection)
   const wrapRef = useRef<HTMLDivElement>(null)
   const cameraRef = useRef<THREE.Camera | null>(null)
   const cutDragRef = useRef<CutDrag3D | null>(null)
   const [cutPreview, setCutPreview] = useState<CutPreview3D | null>(null)
 
   const getCanvas = () => wrapRef.current?.querySelector('canvas') ?? null
-
-  const pointerToLocal = (clientX: number, clientY: number, cab: Cabinet): [number, number] | null => {
+  const rayFromEvent = (clientX: number, clientY: number): THREE.Ray | null => {
     const camera = cameraRef.current
     const canvas = getCanvas()
-    if (!camera || !canvas) return null
-    const rect = canvas.getBoundingClientRect()
-    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
-    const ray = new THREE.Raycaster()
-    ray.setFromCamera(ndc, camera)
-    const rot = new THREE.Matrix4().makeRotationY(cab.rotationY)
-    const normal = new THREE.Vector3(0, 0, 1).applyMatrix4(rot)
-    const posM = new THREE.Vector3(mmToM(cab.position[0]), mmToM(cab.position[1]), mmToM(cab.position[2]))
-    const center = posM.clone().add(new THREE.Vector3(mmToM(cab.width / 2), mmToM(cab.height / 2), mmToM(cab.depth / 2)).applyMatrix4(rot))
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, center)
-    const hit = new THREE.Vector3()
-    if (!ray.ray.intersectPlane(plane, hit)) return null
-    const local = hit.sub(posM).applyAxisAngle(Y_AXIS, -cab.rotationY)
-    return [local.x * 1000, local.y * 1000]
+    return camera && canvas ? rayFromClient(clientX, clientY, camera, canvas) : null
   }
 
-  const localToOverlay = (xMm: number, yMm: number, cab: Cabinet): [number, number] | null => {
+  const worldToOverlay = (p: THREE.Vector3): [number, number] | null => {
     const camera = cameraRef.current
     const canvas = getCanvas()
     const wrap = wrapRef.current
     if (!camera || !canvas || !wrap) return null
-    const rot = new THREE.Matrix4().makeRotationY(cab.rotationY)
-    const posM = new THREE.Vector3(mmToM(cab.position[0]), mmToM(cab.position[1]), mmToM(cab.position[2]))
-    const world = new THREE.Vector3(mmToM(xMm), mmToM(yMm), mmToM(cab.depth)).applyMatrix4(rot).add(posM)
-    world.project(camera)
+    const world = p.clone().project(camera)
     const canvasRect = canvas.getBoundingClientRect()
     const wrapRect = wrap.getBoundingClientRect()
     return [
@@ -942,57 +1239,76 @@ export function View3D() {
     ]
   }
 
-  const buildSnappedCut = (cab: Cabinet, startLocal: [number, number], curLocal: [number, number], step: number) => {
-    const [sx, sy] = startLocal
-    const [ex, ey] = curLocal
-    const dx = ex - sx
-    const dy = ey - sy
-    if (Math.abs(dx) >= Math.abs(dy)) {
-      const y = snapVal((sy + ey) / 2, step)
-      return {
-        orientation: 'horizontal' as const,
-        coord: y,
-        span: [Math.min(sx, ex), Math.max(sx, ex)] as [number, number],
-        endpoints: [[sx, y], [ex, y]] as [[number, number], [number, number]],
-      }
-    }
-    const x = snapVal((sx + ex) / 2, step)
-    return {
-      orientation: 'vertical' as const,
-      coord: x,
-      span: [Math.min(sy, ey), Math.max(sy, ey)] as [number, number],
-      endpoints: [[x, sy], [x, ey]] as [[number, number], [number, number]],
-    }
+  const onlyPanelNow = (): string | undefined => {
+    const s = useStore.getState()
+    return s.selectScope === 'part' && s.selection?.kind === 'panel' ? s.selection.id : undefined
   }
 
+  // ---- 3D 划线切割（世界坐标：可切自由板件与所有柜体） ----
   const onCutDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const s = useStore.getState()
-    const cab = s.project?.cabinets.find((c) => c.id === selectedCabinetId) ?? s.project?.cabinets[0]
-    if (!cab) return
-    const local = pointerToLocal(e.clientX, e.clientY, cab)
-    if (!local) return
+    const project = s.project
+    if (!project || !cameraRef.current) return
+    const ray = rayFromEvent(e.clientX, e.clientY)
+    if (!ray) return
     e.preventDefault()
     e.stopPropagation()
-    e.currentTarget.setPointerCapture(e.pointerId)
-    cutDragRef.current = { cabinetId: cab.id, startLocal: local, startClientX: e.clientX, startClientY: e.clientY, moved: false }
-    const p = localToOverlay(local[0], local[1], cab)
-    if (p) setCutPreview({ x1: p[0], y1: p[1], x2: p[0], y2: p[1], orientation: 'horizontal' })
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    const cam = cameraRef.current
+    const planeKind = chooseCutPlane(cam)
+    // 拖动平面：始终取与镜头正对的平面（经过起点），屏幕移动 → 平面内移动最自然；
+    // 没有点中板件时把平面放在场景焦点深度（柜体包围盒中心），这样从空白处起笔横划也能划过柜体
+    const viewDir = new THREE.Vector3()
+    cam.getWorldDirection(viewDir)
+    const hit = pickPanelAlongRay(project.cabinets, ray)
+    let start: THREE.Vector3 | null = hit ? hit.point.clone() : null
+    if (!start) {
+      const box = new THREE.Box3()
+      const tmp = new THREE.Box3()
+      for (const c of project.cabinets) {
+        if (!c.visible) continue
+        const ox = mmToM(c.position[0]), oy = mmToM(c.position[1]), oz = mmToM(c.position[2])
+        if (c.freeform) {
+          tmp.set(new THREE.Vector3(ox, oy, oz), new THREE.Vector3(ox + mmToM(FREEFORM_SIZE), oy + mmToM(FREEFORM_SIZE), oz + mmToM(FREEFORM_SIZE)))
+        } else {
+          tmp.set(new THREE.Vector3(ox, oy, oz), new THREE.Vector3(ox + mmToM(c.width), oy + mmToM(c.height), oz + mmToM(c.depth)))
+        }
+        box.union(tmp)
+      }
+      const focus = box.isEmpty() ? new THREE.Vector3(0, 1.2, 0) : box.getCenter(new THREE.Vector3())
+      const fallback = new THREE.Plane().setFromNormalAndCoplanarPoint(viewDir, focus)
+      const pt = new THREE.Vector3()
+      if (ray.intersectPlane(fallback, pt)) start = pt
+    }
+    if (!start) return
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(viewDir, start)
+    cutDragRef.current = { start, plane, planeKind, startClientX: e.clientX, startClientY: e.clientY, moved: false }
+    const p = worldToOverlay(start)
+    if (p) setCutPreview({ x1: p[0], y1: p[1], x2: p[0], y2: p[1], orientation: 'horizontal', count: 0 })
+  }
+
+  const cutPointFromEvent = (d: CutDrag3D, clientX: number, clientY: number): THREE.Vector3 | null => {
+    const ray = rayFromEvent(clientX, clientY)
+    if (!ray) return null
+    const pt = new THREE.Vector3()
+    return ray.intersectPlane(d.plane, pt) ? pt : null
   }
 
   const onCutMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = cutDragRef.current
     if (!d) return
-    const s = useStore.getState()
-    const cab = s.project?.cabinets.find((c) => c.id === d.cabinetId)
-    if (!cab) return
     if (Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY) > 3) d.moved = true
-    const cur = pointerToLocal(e.clientX, e.clientY, cab)
+    const cur = cutPointFromEvent(d, e.clientX, e.clientY)
     if (!cur) return
-    const step = s.project?.settings.snap ?? 0
-    const snapped = buildSnappedCut(cab, d.startLocal, cur, step)
-    const a = localToOverlay(snapped.endpoints[0][0], snapped.endpoints[0][1], cab)
-    const b = localToOverlay(snapped.endpoints[1][0], snapped.endpoints[1][1], cab)
-    if (a && b) setCutPreview({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], orientation: snapped.orientation })
+    const project = useStore.getState().project
+    if (!project) return
+    const step = project.settings.snap ?? 0
+    const cut = buildCut3D(d.start, cur, d.planeKind, step)
+    const jobs = buildWorldCutJobs(project.cabinets, cut.spec)
+    const count = countCutPieces(project.cabinets, jobs, onlyPanelNow())
+    const a = worldToOverlay(cut.p1)
+    const b = worldToOverlay(cut.p2)
+    if (a && b) setCutPreview({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], orientation: cut.orientation, count })
   }
 
   const finishCut = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -1000,44 +1316,92 @@ export function View3D() {
     cutDragRef.current = null
     setCutPreview(null)
     try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
-    if (!d || !d.moved) return
+    if (!d) return
     const s = useStore.getState()
-    const cab = s.project?.cabinets.find((c) => c.id === d.cabinetId)
-    if (!cab) return
-    const cur = pointerToLocal(e.clientX, e.clientY, cab)
-    if (!cur) return
-    const step = s.project?.settings.snap ?? 0
-    const snapped = buildSnappedCut(cab, d.startLocal, cur, step)
-    if (Math.abs(snapped.span[1] - snapped.span[0]) < 10) return
-    const onlyPanelId = s.selectScope === 'part' && s.selection?.kind === 'panel' ? s.selection.id : undefined
-    s.cutAt(cab.id, {
-      plane: 'front', orientation: snapped.orientation, coord: snapped.coord, span: snapped.span, snap: step,
-    }, onlyPanelId)
+    if (!d.moved) {
+      // 轻点：取消选中板件，让下一次划线切割线穿过的全部板件
+      if (s.selection?.kind === 'panel') {
+        s.selectPart(null)
+        s.showToast('已取消选中，划线切割将作用于线穿过的全部板件')
+        setTimeout(() => s.showToast(null), 2400)
+      }
+      return
+    }
+    const project = s.project
+    const cur = cutPointFromEvent(d, e.clientX, e.clientY)
+    if (!project || !cur) return
+    const step = project.settings.snap ?? 0
+    const cut = buildCut3D(d.start, cur, d.planeKind, step)
+    if (cut.spec.span && cut.spec.span[1] - cut.spec.span[0] < 10) return
+    s.cutAtWorld(cut.spec, onlyPanelNow())
   }
 
+  // ---- 3D 加板：点任意位置（板件表面 / 地面）放置；点普通柜体内部则自动加到柜内 ----
+  const onAddDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const s = useStore.getState()
+    const project = s.project
+    if (!project || s.tool !== 'add') return
+    e.preventDefault()
+    e.stopPropagation()
+    const ray = rayFromEvent(e.clientX, e.clientY)
+    if (!ray) return
+    const hit = pickPanelAlongRay(project.cabinets, ray)
+    const world = hit ? hit.point.clone() : rayGround(ray)
+    if (!world) {
+      s.showToast('请点在板件或地面上放置板件')
+      setTimeout(() => s.showToast(null), 2000)
+      return
+    }
+    // 点中普通柜体的板件表面：按落点加到柜内（层板 / 竖隔板）
+    if (s.addKind !== 'board' && hit && !hit.cabinet.freeform) {
+      const local = worldToCabinetLocal(hit.cabinet, world)
+      if (s.addBoardAt(hit.cabinet.id, s.addKind, { x: local[0], y: local[1] })) return
+    }
+    // 点在普通柜体占地内的地面：也加到柜内
+    if (s.addKind !== 'board' && !hit) {
+      const targetCab = cabinetAtWorld(project.cabinets, world)
+      if (targetCab) {
+        const local = worldToCabinetLocal(targetCab, world)
+        if (s.addBoardAt(targetCab.id, s.addKind, { x: local[0], y: local[1] })) return
+      }
+    }
+    s.addFreeBoard(s.addKind, [world.x * 1000, world.y * 1000, world.z * 1000], { keepTool: true })
+  }
+
+  const selectedPanelName = selectScope === 'part' && selection?.kind === 'panel'
+    ? useStore.getState().project?.cabinets.flatMap((c) => c.panels).find((p) => p.id === selection.id)?.name
+    : undefined
+  const kindLabel = addKind === 'board' ? '背景板（大立板）' : addKind === 'divider' ? '自由竖板' : '自由层板'
+
   const helpText = tool === 'cut'
-    ? '切割：按住划直线（自动吸附水平 / 竖直），松开把板件一分为二'
+    ? (selectedPanelName
+        ? `切割：只切选中的「${selectedPanelName}」；轻点空白取消选中后可切线穿过的全部板件`
+        : '切割：按住划直线（自动吸附水平 / 竖直，按当前视角选择切面），松开把线穿过的板件一分为二')
     : tool === 'add'
-      ? `加板：点柜体内部加${addKind === 'shelf' ? '层板' : '竖隔板'}（顶部可切换）`
+      ? `加板：点任意位置放${kindLabel}；点柜体内部自动加到柜内`
       : tool === 'openclose'
         ? '开合：点门板 / 抽屉切换打开与关闭（双击也可切换）'
-        : tool === 'move' || tool === 'rotate'
-          ? `左键旋转 · 滚轮缩放 · 右键平移 · 当前：${tool === 'move' ? '拖动移动部件/柜体' : '拖动旋转'}`
-          : selectScope === 'whole'
-            ? '选择整体：点柜体选中整柜，拖蓝色手柄调尺寸；在空白 / 边缘滑动旋转视角'
-            : '选择组件：点板件选中，拖蓝色手柄调尺寸；在空白 / 边缘滑动旋转视角'
+        : tool === 'move'
+          ? '移动：拖板件本体水平移动；拖红(X)/绿(Y 上下)/蓝(Z)圆点沿轴移动（5mm 吸附）'
+          : tool === 'rotate'
+            ? '旋转：按住板件 / 柜体左右拖动绕竖轴旋转；空白处滑动转视角'
+            : selectScope === 'whole'
+              ? '选择整体：点柜体选中整柜，拖蓝色手柄调尺寸；在空白 / 边缘滑动旋转视角'
+              : '选择组件：点板件选中，拖蓝色手柄调尺寸；在空白 / 边缘滑动旋转视角'
 
   return (
     <div className="viewport-inner" ref={wrapRef}>
       <Canvas shadows dpr={[1, 2]} camera={{ position: [4.4, 3.1, 5.8], fov: 45, near: 0.01, far: 200 }}
-        gl={{ antialias: true, preserveDrawingBuffer: true }}>
+        gl={{ antialias: true, preserveDrawingBuffer: true }}
+        onPointerMissed={() => { const s = useStore.getState(); if (s.tool === 'select') s.selectPart(null) }}>
         <Scene cameraRef={cameraRef} />
       </Canvas>
       <div className="viewport-badge">3D 实时视图</div>
       <div className="viewport-help">{helpText}</div>
       {tool === 'cut' && (
         <div className="cut-overlay"
-          onPointerDown={onCutDown} onPointerMove={onCutMove} onPointerUp={finishCut} onPointerCancel={finishCut}>
+          onPointerDown={onCutDown} onPointerMove={onCutMove} onPointerUp={finishCut}
+          onPointerCancel={() => { cutDragRef.current = null; setCutPreview(null) }}>
           {cutPreview && (
             <svg className="cut-overlay-svg">
               <line x1={cutPreview.x1} y1={cutPreview.y1} x2={cutPreview.x2} y2={cutPreview.y2} />
@@ -1045,10 +1409,24 @@ export function View3D() {
               <circle cx={cutPreview.x2} cy={cutPreview.y2} r={6} />
               <text x={(cutPreview.x1 + cutPreview.x2) / 2 + 10} y={(cutPreview.y1 + cutPreview.y2) / 2 - 10}>
                 {cutPreview.orientation === 'horizontal' ? '自动水平直线切割' : '自动竖直直线切割'}
+                {cutPreview.count > 0 ? ` · 将切 ${cutPreview.count} 块` : ' · 未穿过可切板件'}
               </text>
             </svg>
           )}
-          {!cutPreview && <div className="cut-overlay-hint">在柜体上按住划一条直线：自动吸附水平 / 竖直，松开即切割板件</div>}
+          {!cutPreview && (
+            <div className="cut-overlay-hint">
+              {selectedPanelName
+                ? '仅切选中的板件 · 轻点空白取消选中后可切线穿过的全部板件'
+                : '在柜体或板件上按住划一条直线：自动吸附水平 / 竖直，松开即一分为二'}
+            </div>
+          )}
+        </div>
+      )}
+      {tool === 'add' && (
+        <div className="add-overlay" onPointerDown={onAddDown} role="presentation">
+          <div className="add-overlay-hint">
+            点任意位置放置{kindLabel} · 点柜体内部自动嵌入柜内{addKind === 'board' ? '' : '（层板 / 竖隔板）'}
+          </div>
         </div>
       )}
     </div>

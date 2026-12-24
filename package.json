@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "node scripts/smoke.mjs && node scripts/smoke-phase2.mjs && node scripts/smoke-phase3.mjs && node scripts/smoke-addon.mjs && node scripts/smoke-mobile.mjs && node scripts/smoke-optimize.mjs && node scripts/smoke-annotation.mjs && node scripts/smoke-custom.mjs && node scripts/smoke-pen.mjs"
+    "test:e2e": "node scripts/smoke.mjs && node scripts/smoke-phase2.mjs && node scripts/smoke-phase3.mjs && node scripts/smoke-addon.mjs && node scripts/smoke-mobile.mjs && node scripts/smoke-optimize.mjs && node scripts/smoke-annotation.mjs && node scripts/smoke-custom.mjs && node scripts/smoke-pen.mjs && node scripts/smoke-free.mjs"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.0",

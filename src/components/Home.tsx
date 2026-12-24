@@ -3,7 +3,7 @@ import {
   Bath, BookOpen, Boxes, CookingPot, Droplets, Footprints, Gem, LayoutPanelTop,
   Pentagon, PenTool, Refrigerator, Shirt, Sparkles, Sun, Tv, TrendingUp, Wine, Box,
   FolderOpen, FilePlus2, Upload, Trash2, Copy, Pencil, ShieldCheck, HardDrive, Languages,
-  Cat, Castle, Grip,
+  Cat, Castle, Grip, Layers,
 } from 'lucide-react'
 import { CATALOG } from '../data/catalog'
 import { useStore } from '../store/useStore'
@@ -108,6 +108,7 @@ export function Home() {
           <div><h2>最近设计</h2><p>工程保存在本机浏览器，刷新后依然可以打开</p></div>
           <div className="recent-actions">
             <button className="btn ghost" onClick={() => fileRef.current?.click()}><Upload size={15} /> 导入 JSON</button>
+            <button className="btn ghost" onClick={() => { newProject('自由拼装'); setTimeout(() => useStore.getState().ensureFreeform(), 0) }} title="空白自由拼装区：随意添加板件自己拼柜子、猫爬架"><Layers size={15} /> 自由拼装</button>
             <button className="btn ghost" onClick={() => newProject()}><FolderOpen size={15} /> 新建空白工程</button>
           </div>
         </div>

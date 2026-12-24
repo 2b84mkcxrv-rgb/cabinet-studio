@@ -20,6 +20,48 @@ export const DEFAULT_SETTINGS: ProjectSettings = {
   dimensionsVisible: true,
 }
 
+/**
+ * 自由拼装工作台的参考尺寸（mm）。自由板件的坐标直接等于世界坐标（x 向右、y 向上、z 向前），
+ * 3D 中地面为 y=0；2D 视图用这个高度作为俯视/正视的图纸坐标基准。
+ */
+export const FREEFORM_SIZE = 3000
+
+/** 创建一个空的自由拼装区（不按规则生成任何板件，仅承载用户自由摆放的部件） */
+export function createFreeform(materialId = 'oak', name = '自由拼装区'): Cabinet {
+  return {
+    id: uid(),
+    name,
+    category: 'custom',
+    shape: 'oneLine',
+    width: FREEFORM_SIZE,
+    height: FREEFORM_SIZE,
+    depth: FREEFORM_SIZE,
+    outline: shapeOutline('oneLine', FREEFORM_SIZE, FREEFORM_SIZE),
+    shapeParams: {},
+    position: [0, 0, 0],
+    rotationY: 0,
+    boardThickness: DEFAULT_SETTINGS.boardThickness,
+    backThickness: DEFAULT_SETTINGS.backThickness,
+    doorThickness: DEFAULT_SETTINGS.doorThickness,
+    doorGap: DEFAULT_SETTINGS.doorGap,
+    toeKickHeight: DEFAULT_SETTINGS.toeKickHeight,
+    shelfCount: 0,
+    dividerCount: 0,
+    drawerCount: 0,
+    ruleId: 'custom',
+    materialId,
+    panels: [],
+    doors: [],
+    drawers: [],
+    hardware: [],
+    annotations: [],
+    removedIds: [],
+    visible: true,
+    locked: false,
+    freeform: true,
+  }
+}
+
 const HARDWARE_SPECS: Partial<Record<HardwareType, { size: Vec3; pos: (w: number, h: number, d: number) => Vec3; material: string }>> = {
   basket: { size: [400, 120, 420], pos: (w, h) => [w / 2, h * 0.35, 320], material: 'gray' },
   seasoningBasket: { size: [300, 100, 380], pos: (w, h) => [w / 2, h * 0.35, 320], material: 'gray' },
@@ -70,12 +112,17 @@ export function createHardware(type: HardwareType, cabinet: Cabinet): Hardware {
     catPost: '剑麻爬柱', catPlatform: '猫跳台', catHouse: '猫窝 / 城堡屋', catHammock: '猫吊床',
     catBridge: '猫跳桥', catScratcher: '猫抓板', catToy: '逗猫球', catLadder: '猫爬梯',
   }[type]
+  // 自由拼装区：把零件放在世界原点附近（约 0.9m 宽 × 1.4m 高的参考范围居中），而不再按 3m 工作台尺寸靠边摆
+  const rawPos = cabinet.freeform ? spec.pos(900, 1400, 500) : spec.pos(cabinet.width, cabinet.height, cabinet.depth)
+  const position: Vec3 = cabinet.freeform
+    ? [rawPos[0] - 450, rawPos[1], rawPos[2] - 250]
+    : rawPos
   return {
     id: uid(),
     type,
     name,
     size: [...spec.size] as Vec3,
-    position: spec.pos(cabinet.width, cabinet.height, cabinet.depth),
+    position,
     rotation: [0, 0, 0],
     materialId: spec.material,
     visible: true,

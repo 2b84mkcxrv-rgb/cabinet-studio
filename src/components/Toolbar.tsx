@@ -16,12 +16,9 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
   const { newProject, saveNow, undo, redo, duplicateCabinet, setTool, setAddKind, toggleDoors, toggleMeasuring, renameProject, addAnnotation } = useStore()
 
   const onAddNote = () => {
-    const cabinetId = selectedCabinetId ?? project?.cabinets[0]?.id
-    if (!cabinetId) {
-      useStore.getState().showToast('请先从首页或左侧组件库添加一个柜体')
-      setTimeout(() => useStore.getState().showToast(null), 2500)
-      return
-    }
+    const s = useStore.getState()
+    const cabinetId = selectedCabinetId ?? project?.cabinets[0]?.id ?? s.ensureFreeform()
+    if (!cabinetId) return
     addAnnotation(cabinetId)
   }
 
@@ -51,11 +48,12 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
         <button className={`tool-btn ${tool === 'move' ? 'active' : ''}`} onClick={() => setTool(tool === 'move' ? 'select' : 'move')} title="移动"><Move3d size={16} /> 移动</button>
         <button className={`tool-btn ${tool === 'rotate' ? 'active' : ''}`} onClick={() => setTool(tool === 'rotate' ? 'select' : 'rotate')} title="旋转"><Rotate3d size={16} /> 旋转</button>
         <button className={`tool-btn ${tool === 'openclose' ? 'active' : ''}`} onClick={() => setTool(tool === 'openclose' ? 'select' : 'openclose')} title="开合：点门板/抽屉切换打开与关闭"><DoorOpen size={16} /> 开合</button>
-        <button className={`tool-btn ${tool === 'add' ? 'active' : ''}`} onClick={() => setTool(tool === 'add' ? 'select' : 'add')} title="加板：在柜体内部点按加层板或竖隔板"><LayoutGrid size={16} /> 加板</button>
+        <button className={`tool-btn ${tool === 'add' ? 'active' : ''}`} onClick={() => setTool(tool === 'add' ? 'select' : 'add')} title="加板：在柜体内部加层板/竖隔板，或在自由拼装区随意添加板件（如背景板）"><LayoutGrid size={16} /> 加板</button>
         {tool === 'add' && (
           <div className="tool-options" role="group" aria-label="加板类型">
             <button type="button" data-add-kind="shelf" className={addKind === 'shelf' ? 'active' : ''} onClick={() => setAddKind('shelf')}>层板</button>
             <button type="button" data-add-kind="divider" className={addKind === 'divider' ? 'active' : ''} onClick={() => setAddKind('divider')}>隔板</button>
+            <button type="button" data-add-kind="board" className={addKind === 'board' ? 'active' : ''} onClick={() => setAddKind('board')}>背景板</button>
           </div>
         )}
         <button className={`tool-btn ${tool === 'cut' ? 'active' : ''}`} onClick={() => setTool(tool === 'cut' ? 'select' : 'cut')} title="切割：在柜体上划直线（自动水平/垂直），把板件一分为二"><Scissors size={16} /> 切割</button>

@@ -36,7 +36,8 @@ export function Editor({ onHome }: { onHome: () => void }) {
   const [mobileProperties, setMobileProperties] = useState(false)
 
   if (!project) return null
-  const cabinetCount = project.cabinets.length
+  const cabinetCount = project.cabinets.filter((c) => !c.freeform).length
+  const freeCount = project.cabinets.filter((c) => c.freeform).length
   const panelCount = project.cabinets.reduce((n, c) => n + c.panels.length, 0)
   const annotationCount = project.cabinets.reduce((n, c) => n + (c.annotations?.length ?? 0), 0)
 
@@ -102,6 +103,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
           </div>
           <div className="status-bar">
             <span>柜体 <strong>{cabinetCount}</strong></span>
+            {freeCount > 0 && <span>自由拼装区 <strong>{freeCount}</strong></span>}
             <span>板件 <strong>{panelCount}</strong></span>
             <span>说明 <strong>{annotationCount}</strong></span>
             <span>单位 <strong>mm</strong></span>

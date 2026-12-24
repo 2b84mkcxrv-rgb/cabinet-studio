@@ -4,11 +4,11 @@ import type {
 } from '../types'
 import { DEFAULT_MATERIALS } from '../data/materials'
 import { calculateCabinet } from '../engine/calc'
-import { cutCabinetPanels } from '../engine/cut'
-import type { CutSpec } from '../engine/cut'
-import { createManualBoard } from '../engine/edit'
+import { applyCutJobs, buildWorldCutJobs } from '../engine/cut'
+import type { CutJob, CutSpec } from '../engine/cut'
+import { createFreeBoard, createManualBoard } from '../engine/edit'
 import { defaultAnnotationPlacement, findTargetCenter, normalizeAnnotations } from '../engine/annotations'
-import { createCabinet, createHardware, createProject, uid } from '../data/factory'
+import { createCabinet, createFreeform, createHardware, createProject, uid } from '../data/factory'
 import type { CatalogItem } from '../data/catalog'
 import { deleteProject, duplicateProject, listProjects, loadProject, saveProject } from '../db'
 
@@ -62,9 +62,19 @@ interface StudioState {
   removeSelectedPart: () => boolean
   setSelectScope: (scope: SelectScope) => void
   setAddKind: (kind: AddBoardKind) => void
+  /** 确保工程里有自由拼装区并返回其柜体 id（不写历史；空自由区可直接开始拼装） */
+  ensureFreeform: () => string
+  /** 在自由拼装区放置一块自由板件（无自由区时自动创建），返回新板件 id */
+  addFreeBoard: (kind: AddBoardKind, point?: Vec3, options?: { keepTool?: boolean }) => string
   /** 在柜体内部点按位置加一块层板或竖隔板 */
   addBoardAt: (cabinetId: string, kind: AddBoardKind, point: { x?: number; y?: number }) => Panel | null
-  /** 沿自动水平/垂直的直线切割板件，返回被切开的板件数量 */
+  /** 复制一块板件（放到旁边并选中） */
+  duplicatePanel: (cabinetId: string, id: string) => void
+  /** 一次操作里按柜体局部坐标切割多个柜体（2D 各视图用），返回被切开的板件数量 */
+  cutMany: (jobs: CutJob[], onlyPanelId?: string) => number
+  /** 沿世界坐标直线切割全部柜体/自由区（3D 用），返回被切开的板件数量 */
+  cutAtWorld: (spec: CutSpec, onlyPanelId?: string) => number
+  /** 沿自动水平/垂直的直线切割单个柜体的板件，返回被切开的板件数量 */
   cutAt: (cabinetId: string, spec: CutSpec, onlyPanelId?: string) => number
   /** 拖动缩放手柄时实时更新部件尺寸/位置（不写历史，配合 beginDrag/commitDrag） */
   liveUpdatePartSize: (cabinetId: string, kind: 'panel' | 'door' | 'drawer' | 'hardware', id: string, patch: { size?: Vec3; position?: Vec3 }) => void
@@ -294,6 +304,13 @@ export const useStore = create<StudioState>((set, get) => ({
   duplicateCabinet: (id) => {
     const source = get().project?.cabinets.find((c) => c.id === id)
     if (!source) return
+    if (source.freeform) {
+      const sel = get().selection
+      if (sel?.kind === 'panel') { get().duplicatePanel(source.id, sel.id); return }
+      get().showToast('先点选一块板件，再点「复制」即可复制这块板')
+      setTimeout(() => get().showToast(null), 2400)
+      return
+    }
     const copy: Cabinet = structuredClone(source)
     copy.id = uid()
     copy.name = `${source.name} 副本`
@@ -397,13 +414,68 @@ export const useStore = create<StudioState>((set, get) => ({
   },
   setSelectScope: (scope) => set(scope === 'whole' ? { selectScope: scope, selection: null } : { selectScope: scope }),
   setAddKind: (kind) => set({ addKind: kind }),
+  ensureFreeform: () => {
+    const state = get()
+    const project = state.project
+    if (!project) return ''
+    const existing = project.cabinets.find((c) => c.freeform)
+    if (existing) {
+      if (state.selectedCabinetId !== existing.id) set({ selectedCabinetId: existing.id, selection: null })
+      return existing.id
+    }
+    const matId = project.materials.find((m) => m.id === 'oak')?.id ?? project.materials[0]?.id ?? 'oak'
+    const ff = createFreeform(matId)
+    set({
+      project: { ...project, cabinets: [...project.cabinets, ff], updatedAt: Date.now() },
+      selectedCabinetId: ff.id,
+      selection: null,
+    })
+    scheduleAutosave(get, set)
+    return ff.id
+  },
+  addFreeBoard: (kind, point = [0, 0, 0], options = {}) => {
+    const state = get()
+    if (!state.project) return ''
+    const id = uid()
+    const p0 = point
+    let freeId = ''
+    mutate(get, set, (p) => {
+      let cabinets = p.cabinets
+      let ff = cabinets.find((c) => c.freeform)
+      if (!ff) {
+        const matId = p.materials.find((m) => m.id === 'oak')?.id ?? p.materials[0]?.id ?? 'oak'
+        ff = createFreeform(matId)
+        cabinets = [...cabinets, ff]
+      }
+      freeId = ff.id
+      const board = createFreeBoard(kind, [p0[0], Math.max(0, p0[1]), p0[2]], id, {
+        thickness: ff.boardThickness,
+        materialId: ff.materialId,
+        snap: p.settings.snap,
+        existingNames: ff.panels.map((x) => x.name),
+      })
+      return { ...p, cabinets: cabinets.map((c) => (c.id === ff!.id ? { ...c, panels: [...c.panels, board] } : c)) }
+    }, { recalc: false })
+    const patch: Partial<StudioState> = { selectedCabinetId: freeId }
+    patch.selection = state.selectScope === 'part' ? { kind: 'panel', id } : null
+    if (!options.keepTool) patch.tool = 'select'
+    set(patch)
+    const label = kind === 'board' ? '背景板' : kind === 'divider' ? '自由竖板' : '自由层板'
+    get().showToast(kind === 'board'
+      ? `已添加「${label}」，拖手柄调大小，用「移动」摆到任意位置`
+      : `已添加「${label}」，拖手柄调大小，用「移动」摆到任意位置`)
+    setTimeout(() => get().showToast(null), 2600)
+    return id
+  },
   addBoardAt: (cabinetId, kind, point) => {
     const state = get()
     const project = state.project
     const cab = project?.cabinets.find((c) => c.id === cabinetId)
     if (!project || !cab) return null
+    if (cab.freeform) return null
     const id = uid()
-    const panel = createManualBoard(cab, kind, point, id, project.settings.snap)
+    const boardKind = kind === 'board' ? 'shelf' : kind
+    const panel = createManualBoard(cab, boardKind, point, id, project.settings.snap)
     if (!panel) return null
     mutate(get, set, (p) => ({
       ...p,
@@ -418,26 +490,65 @@ export const useStore = create<StudioState>((set, get) => ({
     setTimeout(() => get().showToast(null), 2400)
     return panel
   },
-  cutAt: (cabinetId, spec, onlyPanelId) => {
-    const state = get()
-    const project = state.project
-    const cab = project?.cabinets.find((c) => c.id === cabinetId)
-    if (!project || !cab) return 0
-    const res = cutCabinetPanels(cab, { ...spec, snap: spec.snap ?? project.settings.snap }, { onlyPanelId, makeId: uid })
-    if (res.pieces === 0) {
-      get().showToast('切割线没有穿过可切割的板件（需完整穿过板件，且切开后每段 ≥ 30mm）')
-      setTimeout(() => get().showToast(null), 2800)
-      return 0
+  duplicatePanel: (cabinetId, id) => {
+    const s = get()
+    const cab = s.project?.cabinets.find((c) => c.id === cabinetId)
+    const src = cab?.panels.find((p) => p.id === id)
+    if (!s.project || !cab || !src) return
+    const nid = uid()
+    const copy: Panel = {
+      ...structuredClone(src),
+      id: nid,
+      name: `${src.name} 副本`,
+      position: [src.position[0] + 80, src.position[1], src.position[2]],
+      customized: true,
     }
     mutate(get, set, (p) => ({
       ...p,
-      cabinets: p.cabinets.map((c) => (c.id === cabinetId ? res.cabinet : c)),
+      cabinets: p.cabinets.map((c) => (c.id === cabinetId ? { ...c, panels: [...c.panels, copy] } : c)),
     }), { recalc: false })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: nid } })
+    get().showToast(`已复制「${src.name}」，按 Ctrl+Z 可撤销`)
+    setTimeout(() => get().showToast(null), 2200)
+  },
+  cutMany: (jobs, onlyPanelId) => {
+    const state = get()
+    const project = state.project
+    if (!project || !jobs.length) return 0
+    const dry = applyCutJobs(project.cabinets, jobs, { onlyPanelId, makeId: () => 'dry' })
+    if (dry.pieces === 0) {
+      get().showToast(onlyPanelId
+        ? '选中的板件没有被切割线完整穿过（切开后每段需 ≥ 30mm，且板件不能旋转或锁定）；轻点空白取消选中可切穿过的全部板件'
+        : '切割线没有完整穿过可切割的板件（每段需 ≥ 30mm；旋转或锁定的板件不能切）')
+      setTimeout(() => get().showToast(null), 3000)
+      return 0
+    }
+    mutate(get, set, (p) => {
+      const res = applyCutJobs(p.cabinets, jobs, { onlyPanelId, makeId: uid })
+      return res.pieces > 0 ? { ...p, cabinets: res.cabinets } : p
+    }, { recalc: false })
     const sel = state.selection
-    if (sel?.kind === 'panel' && !res.cabinet.panels.some((p) => p.id === sel.id)) set({ selection: null })
-    get().showToast(`已切割 ${res.pieces} 块板件，一分为二；按 Ctrl+Z 可撤销`)
-    setTimeout(() => get().showToast(null), 2600)
-    return res.pieces
+    if (sel?.kind === 'panel' && onlyPanelId) {
+      const still = get().project?.cabinets.some((c) => c.panels.some((p) => p.id === sel.id))
+      if (!still) set({ selection: null })
+    }
+    get().showToast(onlyPanelId
+      ? `已切割选中的板件，一分为二 ${dry.pieces} 块；按 Ctrl+Z 可撤销`
+      : `已切割 ${dry.pieces} 块板件，全部一分为二；按 Ctrl+Z 可撤销`)
+    setTimeout(() => get().showToast(null), 2800)
+    return dry.pieces
+  },
+  cutAtWorld: (spec, onlyPanelId) => {
+    const project = get().project
+    if (!project) return 0
+    const snap = spec.snap ?? project.settings.snap
+    const jobs = buildWorldCutJobs(project.cabinets, { ...spec, snap })
+    return get().cutMany(jobs, onlyPanelId)
+  },
+  cutAt: (cabinetId, spec, onlyPanelId) => {
+    const project = get().project
+    if (!project?.cabinets.some((c) => c.id === cabinetId)) return 0
+    return get().cutMany([{ cabinetId, spec: { ...spec, snap: spec.snap ?? project.settings.snap } }], onlyPanelId)
   },
   liveUpdatePartSize: (cabinetId, kind, id, patch) => set((s) => {
     if (!s.project) return {}
@@ -477,6 +588,9 @@ export const useStore = create<StudioState>((set, get) => ({
     } : c),
   }), { recalc: false }),
   addPanel: (cabinetId) => {
+    const cab = get().project?.cabinets.find((c) => c.id === cabinetId)
+    if (!cab) return
+    if (cab.freeform) { get().addFreeBoard('shelf'); return }
     const id = uid()
     mutate(get, set, (p) => ({
       ...p,
@@ -486,7 +600,7 @@ export const useStore = create<StudioState>((set, get) => ({
           id, kind: 'fixedShelf', name: '自定义板件', size: [300, 18, 300] as [number, number, number],
           position: [c.width / 2, c.height / 2, c.depth / 2] as [number, number, number],
           rotation: [0, 0, 0] as [number, number, number], thickness: c.boardThickness,
-          materialId: c.materialId, visible: true, locked: false,
+          materialId: c.materialId, visible: true, locked: false, customized: true,
         }],
       } : c),
     }), { recalc: false })
@@ -783,9 +897,15 @@ export function deleteCurrentTarget(): void {
   if (s.selectScope === 'whole' && s.selectedCabinetId) {
     const c = s.project.cabinets.find((x) => x.id === s.selectedCabinetId)
     if (!c) return
-    if (!window.confirm(`确定删除整个柜体「${c.name}」？此操作可撤销。`)) return
-    s.removeCabinet(c.id)
-    s.showToast('已删除整个柜体，按 Ctrl+Z 可撤销')
+    if (c.freeform) {
+      if (!window.confirm('确定删除自由拼装区里的全部板件和组件？此操作可撤销。')) return
+      s.removeCabinet(c.id)
+      s.showToast('已清空自由拼装区，按 Ctrl+Z 可撤销')
+    } else {
+      if (!window.confirm(`确定删除整个柜体「${c.name}」？此操作可撤销。`)) return
+      s.removeCabinet(c.id)
+      s.showToast('已删除整个柜体，按 Ctrl+Z 可撤销')
+    }
     setTimeout(() => s.showToast(null), 2400)
     return
   }

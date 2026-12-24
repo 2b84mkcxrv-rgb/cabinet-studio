@@ -62,6 +62,17 @@ export function LibraryPanel() {
     setTimeout(() => useStore.getState().showToast(null), 2000)
   }
 
+  /** 当前操作目标柜体：优先选中的柜体 → 工程里第一台 → 自动创建「自由拼装区」，保证没有柜体时也能直接添加 */
+  const resolveCabinetId = (): string | null => {
+    const s = useStore.getState()
+    if (!s.project) return null
+    return s.selectedCabinetId ?? s.project.cabinets[0]?.id ?? s.ensureFreeform()
+  }
+  const withTarget = (fn: (id: string) => void) => {
+    const id = resolveCabinetId()
+    if (id) fn(id)
+  }
+
   const uploadTexture = (file: File) => {
     const reader = new FileReader()
     reader.onload = () => {
@@ -71,17 +82,15 @@ export function LibraryPanel() {
         color: '#ffffff', roughness: 0.7, metalness: 0, opacity: 1,
         textureData: String(reader.result),
       })
-      if (cabinet) applyMaterial(cabinet.id, id)
-      toastMsg(cabinet ? '自定义纹理已应用' : '自定义纹理已添加到材质库')
+      const target = resolveCabinetId()
+      if (target) applyMaterial(target, id)
+      toastMsg(target ? '自定义纹理已应用' : '自定义纹理已添加到材质库')
     }
     reader.readAsDataURL(file)
   }
 
   const createCustomMaterial = () => {
-    if (!cabinet) {
-      toastMsg('请先添加或选择一个柜体')
-      return
-    }
+    if (!useStore.getState().project) return
     const id = uid()
     const type = draftType
     addMaterial({
@@ -92,22 +101,25 @@ export function LibraryPanel() {
       color2: needsSecondColor(type) ? draftColor2 : undefined,
       ...defaultSurface(type),
     })
-    applyMaterial(cabinet.id, id)
+    const target = resolveCabinetId()
+    if (target) applyMaterial(target, id)
     setDraftName('')
     toastMsg('已新建自定义材质并应用')
   }
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
-  const structureType = cabinet?.structure?.type ?? 'none'
-  const structParams = cabinet?.structure?.params ?? {}
+  // 普通柜体（用于形状 / 门板 / 抽屉 / 整柜结构参数）；自由拼装区不参与这些整柜参数
+  const realCabinet = cabinet && !cabinet.freeform ? cabinet : undefined
+  const structureType = realCabinet?.structure?.type ?? 'none'
+  const structParams = realCabinet?.structure?.params ?? {}
 
   const setStructParam = (key: string, value: number | string) => {
-    if (!cabinet) return
-    updateCabinet(cabinet.id, { structure: { type: structureType, params: { ...structParams, [key]: value } } })
+    if (!realCabinet) return
+    updateCabinet(realCabinet.id, { structure: { type: structureType, params: { ...structParams, [key]: value } } })
   }
   const applyStructure = (type: 'catTree' | 'catCastle' | 'metalFrame') => {
-    if (!cabinet) return
+    if (!realCabinet) return
     const source = CATALOG.find((c) => c.structure?.type === type)
-    updateCabinet(cabinet.id, { structure: { type, params: { ...(source?.structure?.params ?? {}) } } })
+    updateCabinet(realCabinet.id, { structure: { type, params: { ...(source?.structure?.params ?? {}) } } })
     useStore.getState().showToast('结构已生成，尺寸随参数自动重算')
     setTimeout(() => useStore.getState().showToast(null), 2000)
   }
@@ -125,11 +137,9 @@ export function LibraryPanel() {
             : undefined) ?? cabinet.materialId
     : undefined
   const applyMaterialToTarget = (materialId: string) => {
-    if (!cabinet) {
-      toastMsg('请先添加或选择一个柜体')
-      return
-    }
-    applyMaterial(cabinet.id, materialId)
+    const id = resolveCabinetId()
+    if (!id) return
+    applyMaterial(id, materialId)
   }
 
   return (
@@ -156,10 +166,10 @@ export function LibraryPanel() {
         )}
         {tab === 'shape' && (
           <div className="lib-list">
-            <div className="lib-hint">{cabinet ? '修改当前柜体轮廓' : '请先选择一个柜体'}</div>
+            <div className="lib-hint">{realCabinet ? '修改当前柜体轮廓' : cabinet?.freeform ? '自由拼装区没有整柜轮廓，请选择普通柜体' : '请先选择一个柜体'}</div>
             {SHAPES.map((s) => (
-              <button key={s.id} disabled={!cabinet} className={`lib-item ${cabinet?.shape === s.id ? 'active' : ''}`}
-                onClick={() => cabinet && updateCabinet(cabinet.id, { shape: s.id, outline: [] })}>
+              <button key={s.id} disabled={!realCabinet} className={`lib-item ${realCabinet?.shape === s.id ? 'active' : ''}`}
+                onClick={() => realCabinet && updateCabinet(realCabinet.id, { shape: s.id, outline: [] })}>
                 <span className="lib-item-icon"><Layers size={17} /></span>
                 <span className="lib-item-main"><strong>{s.name}</strong><small>{s.desc}</small></span>
               </button>
@@ -168,26 +178,26 @@ export function LibraryPanel() {
         )}
         {tab === 'panel' && (
           <div className="lib-list">
-            <div className="lib-hint">在 2D 轮廓视图中可拖动节点</div>
-            <button className="lib-item" disabled={!cabinet} onClick={() => cabinet && addPanel(cabinet.id)}>
+            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区：点「自定义板件」加板，放好后用「移动」摆位置、拖手柄调大小；没有柜体也能直接加' : '在 2D 轮廓视图中可拖动节点；没有柜体时会自动放进「自由拼装区」'}</div>
+            <button className="lib-item" disabled={!project} onClick={() => withTarget((id) => addPanel(id))}>
               <span className="lib-item-icon"><PanelTop size={17} /></span>
-              <span className="lib-item-main"><strong>自定义板件</strong><small>300×18×300 mm</small></span>
+              <span className="lib-item-main"><strong>自定义板件</strong><small>{cabinet?.freeform ? '自由层板 600×T×400 mm' : '300×18×300 mm'}</small></span>
               <Plus size={14} className="lib-add" />
             </button>
             {cabinet?.panels.slice(0, 30).map((p) => (
               <div key={p.id} className={`lib-item static ${selection?.id === p.id ? 'active' : ''}`} onClick={() => useStore.getState().selectPart({ kind: 'panel', id: p.id })}>
                 <span className="lib-item-icon"><PanelTop size={15} /></span>
-                <span className="lib-item-main"><strong>{p.name}</strong><small>{Math.round(p.size[0])}×{Math.round(p.size[1])}×{p.thickness} mm</small></span>
+                <span className="lib-item-main"><strong>{p.name}</strong><small>{Math.round(p.size[0])}×{Math.round(p.size[1])}×{Math.round(p.size[2])} mm</small></span>
               </div>
             ))}
           </div>
         )}
         {tab === 'door' && (
           <div className="lib-list">
-            <div className="lib-hint">门板类型在右侧属性中修改</div>
+            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区不生成整柜门板；请选择普通柜体设置门板，或用「板件」自由拼装' : '门板类型在右侧属性中修改'}</div>
             {DOOR_TYPES.map((d) => (
-              <button key={d.id} className="lib-item" disabled={!cabinet}
-                onClick={() => cabinet && updateCabinet(cabinet.id, { shapeParams: { ...cabinet.shapeParams, doorType: d.id } })}>
+              <button key={d.id} className="lib-item" disabled={!realCabinet}
+                onClick={() => realCabinet && updateCabinet(realCabinet.id, { shapeParams: { ...realCabinet.shapeParams, doorType: d.id } })}>
                 <span className="lib-item-icon"><DoorOpen size={17} /></span>
                 <span className="lib-item-main"><strong>{d.name}</strong><small>应用到当前柜体</small></span>
               </button>
@@ -196,8 +206,8 @@ export function LibraryPanel() {
         )}
         {tab === 'drawer' && (
           <div className="lib-list">
-            <div className="lib-hint">设置抽屉数量并自动生成板件，点击已有抽屉可选中并拉出</div>
-            {cabinet?.drawers.map((d) => (
+            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区不自动生成抽屉：可用「板件」拼抽屉，或用「五金」添加抽拉组件；也可新建成品柜再修改' : '设置抽屉数量并自动生成板件，点击已有抽屉可选中并拉出'}</div>
+            {realCabinet?.drawers.map((d) => (
               <div key={d.id} className={`lib-item static ${selection?.id === d.id ? 'active' : ''}`}
                 onClick={() => useStore.getState().selectPart({ kind: 'drawer', id: d.id })}>
                 <span className="lib-item-icon"><PanelTop size={15} /></span>
@@ -205,8 +215,8 @@ export function LibraryPanel() {
               </div>
             ))}
             {DRAWER_TYPES.map((d) => (
-              <button key={d.id} className="lib-item" disabled={!cabinet}
-                onClick={() => cabinet && updateCabinet(cabinet.id, { drawerCount: d.id === 'standard' ? Math.max(1, cabinet.drawerCount) : cabinet.drawerCount + 1, shapeParams: { ...cabinet.shapeParams, drawerType: d.id } })}>
+              <button key={d.id} className="lib-item" disabled={!realCabinet}
+                onClick={() => realCabinet && updateCabinet(realCabinet.id, { drawerCount: d.id === 'standard' ? Math.max(1, realCabinet.drawerCount) : realCabinet.drawerCount + 1, shapeParams: { ...realCabinet.shapeParams, drawerType: d.id } })}>
                 <span className="lib-item-icon"><PanelTop size={17} /></span>
                 <span className="lib-item-main"><strong>{d.name}</strong><small>底部区域 · 缓冲滑轨</small></span>
                 <Plus size={14} className="lib-add" />
@@ -216,12 +226,12 @@ export function LibraryPanel() {
         )}
         {tab === 'hardware' && (
           <div className="lib-list">
-            <div className="lib-hint">点击添加五金组件</div>
+            <div className="lib-hint">点击添加五金组件；没有柜体时自动放进「自由拼装区」，也可对成品柜添加</div>
             {['抽拉组件', '旋转五金', '金属支架', '猫具组件', '其他'].map((group) => (
               <div key={group} className="lib-group">
                 <div className="lib-group-title">{group}</div>
                 {HARDWARE_CATALOG.filter((h) => h.group === group).map((h) => (
-                  <button key={h.type} className="lib-item" disabled={!cabinet} onClick={() => cabinet && addHardware(cabinet.id, h.type)}>
+                  <button key={h.type} className="lib-item" disabled={!project} onClick={() => withTarget((id) => addHardware(id, h.type))}>
                     <span className="lib-item-icon"><Wrench size={16} /></span>
                     <span className="lib-item-main"><strong>{h.name}</strong></span>
                     <Plus size={14} className="lib-add" />
@@ -233,19 +243,19 @@ export function LibraryPanel() {
         )}
         {tab === 'cat' && (
           <div className="lib-list">
-            <div className="lib-hint">一键生成参数化猫爬架 / 猫城堡，也可单独添加组件</div>
-            <button className="lib-item" onClick={() => addPreset('catTree')}>
+            <div className="lib-hint">一键生成参数化猫爬架 / 猫城堡，也可单独添加组件自由拼装</div>
+            <button className="lib-item" disabled={!project} onClick={() => addPreset('catTree')}>
               <span className="lib-item-icon"><Cat size={17} /></span>
               <span className="lib-item-main"><strong>新建猫爬架</strong><small>剑麻柱 + 跳台 + 猫窝 + 逗猫球</small></span>
               <Plus size={14} className="lib-add" />
             </button>
-            <button className="lib-item" onClick={() => addPreset('catCastle')}>
+            <button className="lib-item" disabled={!project} onClick={() => addPreset('catCastle')}>
               <span className="lib-item-icon"><Castle size={17} /></span>
               <span className="lib-item-main"><strong>新建猫城堡</strong><small>多塔 + 跳桥 + 吊床 + 爬梯</small></span>
               <Plus size={14} className="lib-add" />
             </button>
-            {!cabinet && <div className="lib-hint">选中柜体后可修改结构参数</div>}
-            {cabinet && (
+            {!realCabinet && <div className="lib-hint">{cabinet?.freeform ? '自由拼装区：用下方「单独添加猫具组件」自由拼成猫爬架，或新建上面的成品猫爬架再修改' : '选中柜体后可修改结构参数'}</div>}
+            {realCabinet && (
               <div className="lib-group">
                 <div className="lib-group-title">结构参数 · {structureType === 'catTree' ? '猫爬架' : structureType === 'catCastle' ? '猫城堡' : '当前柜体'}</div>
                 <div className="button-row compact">
@@ -277,7 +287,7 @@ export function LibraryPanel() {
             <div className="lib-group">
               <div className="lib-group-title">单独添加猫具组件</div>
               {CAT_HARDWARE.map((h) => (
-                <button key={h.type} className="lib-item" disabled={!cabinet} onClick={() => cabinet && addHardware(cabinet.id, h.type)}>
+                <button key={h.type} className="lib-item" disabled={!project} onClick={() => withTarget((id) => addHardware(id, h.type))}>
                   <span className="lib-item-icon"><Cat size={15} /></span>
                   <span className="lib-item-main"><strong>{h.name}</strong><small>可拖动 / 调整尺寸</small></span>
                   <Plus size={14} className="lib-add" />
@@ -288,14 +298,14 @@ export function LibraryPanel() {
         )}
         {tab === 'metal' && (
           <div className="lib-list">
-            <div className="lib-hint">参考通天立柱与壁挂支架衣柜：在任意柜体中生成金属结构</div>
-            <button className="lib-item" onClick={() => addPreset('metalWardrobe')}>
+            <div className="lib-hint">参考通天立柱与壁挂支架衣柜：在任意柜体中生成金属结构，也可单独添加支架自由拼装</div>
+            <button className="lib-item" disabled={!project} onClick={() => addPreset('metalWardrobe')}>
               <span className="lib-item-icon"><Grip size={17} /></span>
               <span className="lib-item-main"><strong>新建金属支架衣柜</strong><small>通天立柱 + 壁挂托臂 + 网格层板</small></span>
               <Plus size={14} className="lib-add" />
             </button>
-            {!cabinet && <div className="lib-hint">选中柜体后可生成或调整金属框架</div>}
-            {cabinet && (
+            {!realCabinet && <div className="lib-hint">{cabinet?.freeform ? '自由拼装区：可用下方「单独添加金属支架」自由搭建，或新建上面的金属支架衣柜再修改' : '选中柜体后可生成或调整金属框架'}</div>}
+            {realCabinet && (
               <div className="lib-group">
                 <div className="lib-group-title">金属框架 · {structureType === 'metalFrame' ? '已启用' : '未启用'}</div>
                 <button className="btn outline small full" onClick={() => applyStructure('metalFrame')}>在当前柜体生成框架</button>
@@ -320,7 +330,7 @@ export function LibraryPanel() {
             <div className="lib-group">
               <div className="lib-group-title">单独添加金属支架</div>
               {METAL_HARDWARE.map((h) => (
-                <button key={h.type} className="lib-item" disabled={!cabinet} onClick={() => cabinet && addHardware(cabinet.id, h.type)}>
+                <button key={h.type} className="lib-item" disabled={!project} onClick={() => withTarget((id) => addHardware(id, h.type))}>
                   <span className="lib-item-icon"><Grip size={15} /></span>
                   <span className="lib-item-main"><strong>{h.name}</strong><small>可拖动 / 调整尺寸</small></span>
                   <Plus size={14} className="lib-add" />
@@ -331,15 +341,15 @@ export function LibraryPanel() {
         )}
         {tab === 'note' && (
           <div className="lib-list">
-            <div className="lib-hint">{cabinet ? '点击模板即可添加文字说明；在右侧修改文字，3D 中用「移动」工具可拖动位置' : '请先选择或添加一个柜体'}</div>
-            <button className="lib-item" disabled={!cabinet} onClick={() => cabinet && addAnnotation(cabinet.id)}>
+            <div className="lib-hint">{cabinet ? '点击模板即可添加文字说明；在右侧修改文字，3D 中用「移动」工具可拖动位置' : '点击模板即可添加文字说明（没有柜体时自动放进「自由拼装区」）'}</div>
+            <button className="lib-item" disabled={!project} onClick={() => withTarget((id) => addAnnotation(id))}>
               <span className="lib-item-icon"><MessageSquarePlus size={16} /></span>
               <span className="lib-item-main"><strong>空白文字说明</strong><small>独立放置，自由拖动</small></span>
               <Plus size={14} className="lib-add" />
             </button>
             {(cabinet?.annotations ?? []).length > 0 && (
               <div className="lib-group">
-                <div className="lib-group-title">当前柜体的文字说明（点选编辑）</div>
+                <div className="lib-group-title">{cabinet?.freeform ? '自由拼装区的文字说明（点选编辑）' : '当前柜体的文字说明（点选编辑）'}</div>
                 {cabinet!.annotations.map((a) => (
                   <button key={a.id} className={`lib-item ${selection?.kind === 'annotation' && selection.id === a.id ? 'active' : ''}`}
                     onClick={() => useStore.getState().selectPart({ kind: 'annotation', id: a.id })}>
@@ -353,7 +363,7 @@ export function LibraryPanel() {
               <div key={group.title} className="lib-group">
                 <div className="lib-group-title">{group.title}</div>
                 {group.items.map((text) => (
-                  <button key={text} className="lib-item" disabled={!cabinet} onClick={() => cabinet && addAnnotation(cabinet.id, { text })}>
+                  <button key={text} className="lib-item" disabled={!project} onClick={() => withTarget((id) => addAnnotation(id, { text }))}>
                     <span className="lib-item-icon"><Type size={15} /></span>
                     <span className="lib-item-main"><strong>{text}</strong><small>常用说明模板</small></span>
                     <Plus size={14} className="lib-add" />
@@ -365,8 +375,10 @@ export function LibraryPanel() {
         )}
         {tab === 'material' && (
           <div className="lib-list">
-            <div className="lib-hint">{partSelected ? '点击色块应用到选中部件（不影响其他部件/柜体）；整柜换色请先取消选中部件' : '未选中部件：点击色块应用到整个柜体（板件、门板、抽屉，五金保持自身材质）；在右侧可继续调颜色与纹理，只影响当前目标'}</div>
-            <button className="lib-item" onClick={() => textureRef.current?.click()}>
+            <div className="lib-hint">{!cabinet
+              ? '未选中柜体：点击色块会自动选中 / 创建「自由拼装区」再应用；也可以先上传纹理或新建自定义材质'
+              : partSelected ? '点击色块应用到选中部件（不影响其他部件/柜体）；整柜换色请先取消选中部件' : '未选中部件：点击色块应用到整个柜体（板件、门板、抽屉，五金保持自身材质）；在右侧可继续调颜色与纹理，只影响当前目标'}</div>
+            <button className="lib-item" disabled={!project} onClick={() => textureRef.current?.click()}>
               <span className="lib-item-icon"><Upload size={16} /></span>
               <span className="lib-item-main"><strong>上传自定义纹理</strong><small>PNG / JPG 图片，上传后自动应用</small></span>
             </button>

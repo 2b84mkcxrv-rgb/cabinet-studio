@@ -64,9 +64,10 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   if (!cabinet) return (
     <aside className="properties">
       <div className="panel-title">属性设置</div>
-      <div className="prop-empty"><Info size={28} /><strong>未选择柜体</strong><span>从左侧组件库添加柜体，或在 3D 视图中点击柜体</span></div>
+      <div className="prop-empty"><Info size={28} /><strong>未选择柜体</strong><span>从左侧组件库添加柜体或直接添加板件（会自动创建「自由拼装区」），也可以在视图中点选柜体 / 板件 / 自由木板</span></div>
     </aside>
   )
+  const isFree = !!cabinet.freeform
 
   const panel = selection?.kind === 'panel' ? cabinet.panels.find((p) => p.id === selection.id) : undefined
   const door = selection?.kind === 'door' ? cabinet.doors.find((p) => p.id === selection.id) : undefined
@@ -82,7 +83,9 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
             : undefined
   const targetMaterialId = materialPart?.materialId ?? cabinet.materialId
   const materialPartName = materialPart?.name
-  const materialTargetLabel = materialPart ? `选中部件 · ${materialPart.name}` : `整个柜体 · ${cabinet.name}（板件/门板/抽屉）`
+  const materialTargetLabel = materialPart
+    ? `选中部件 · ${materialPart.name}`
+    : isFree ? `整个自由拼装区 · ${cabinet.name}（全部自由板件）` : `整个柜体 · ${cabinet.name}（板件/门板/抽屉）`
 
   const setParam = (key: string, value: number) => updateCabinet(cabinet.id, { shapeParams: { ...cabinet.shapeParams, [key]: value } })
   const setStructParam = (key: string, value: number | string) => {
@@ -94,6 +97,16 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
     <aside className="properties">
       <div className="panel-title">属性设置</div>
       <div className="properties-scroll">
+        {isFree && (
+          <Section title="自由拼装区">
+            <div className="field name-field"><span>名称</span><input value={cabinet.name} onChange={(e) => updateCabinet(cabinet.id, { name: e.target.value })} /></div>
+            <div className="field-note">
+              这里没有整柜规则，全部由你自由拼装：用顶部「加板」加层板 / 竖隔板 / 背景板，点中板件后在 3D 拖红(X)/绿(Y)/蓝(Z)圆点、在 2D 用「移动」工具拖动，拖蓝色缩放手柄调大小，用「切割」划线一分为二；也可以在这里直接改选中板件的尺寸与坐标。
+            </div>
+            <div className="field-note">当前共 <strong>{cabinet.panels.length}</strong> 块板件、<strong>{cabinet.hardware.length}</strong> 个五金 / 猫具组件。（整柜的层板/抽屉等自动参数不适用于自由拼装区）</div>
+          </Section>
+        )}
+        {!isFree && (
         <Section title="柜体基本参数">
           <div className="field name-field"><span>名称</span><input value={cabinet.name} onChange={(e) => updateCabinet(cabinet.id, { name: e.target.value })} /></div>
           <label className="field"><span>柜体类型</span><select value={cabinet.shape} onChange={(e) => updateCabinet(cabinet.id, { shape: e.target.value as Cabinet['shape'], outline: [] })}>
@@ -110,6 +123,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
             <NumberField label="抽屉数量" value={cabinet.drawerCount} step={1} min={0} suffix="个" onChange={(v) => updateCabinet(cabinet.id, { drawerCount: Math.round(v) })} />
           </div>
         </Section>
+        )}
 
         <MaterialSection cabinet={cabinet} materials={project.materials} materialId={targetMaterialId} targetLabel={materialTargetLabel} partName={materialPartName} />
 
@@ -137,7 +151,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
           </div>
         </Section>
 
-        <Section title="板材与结构" defaultOpen={false}>
+        {!isFree && (<Section title="板材与结构" defaultOpen={false}>
           <div className="field-grid">
             <NumberField label="板厚 T" value={cabinet.boardThickness} min={3} onChange={(v) => updateCabinet(cabinet.id, { boardThickness: v })} />
             <NumberField label="背板厚" value={cabinet.backThickness} min={3} onChange={(v) => updateCabinet(cabinet.id, { backThickness: v })} />
@@ -159,9 +173,9 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
               </button>
             </div>
           )}
-        </Section>
+        </Section>)}
 
-        <Section title="异形参数" defaultOpen={false}>
+        {!isFree && (<Section title="异形参数" defaultOpen={false}>
           {cabinet.shape === 'slopedTop' && <NumberField label="斜顶落差" value={Number(cabinet.shapeParams.slope ?? 300)} onChange={(v) => setParam('slope', v)} />}
           {['L', 'U', 'corner'].includes(cabinet.shape) && <NumberField label="柜体臂厚" value={Number(cabinet.shapeParams.arm ?? Math.min(cabinet.width, cabinet.depth) * 0.42)} onChange={(v) => setParam('arm', v)} />}
           {cabinet.shape === 'bevel' && <NumberField label="切角尺寸" value={Number(cabinet.shapeParams.bevel ?? 200)} onChange={(v) => setParam('bevel', v)} />}
@@ -176,9 +190,9 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
               </div>
             </>
           )}
-        </Section>
+        </Section>)}
 
-        {cabinet.structure && cabinet.structure.type !== 'none' && (
+        {!isFree && cabinet.structure && cabinet.structure.type !== 'none' && (
           <Section title="结构参数">
             <div className="field-note">修改参数后，全部组件五金自动重新计算尺寸与位置</div>
             {cabinet.structure.type === 'metalFrame' && (
@@ -199,14 +213,14 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
           </Section>
         )}
 
-        <Section title="位置与旋转" defaultOpen={false}>
+        {!isFree && (<Section title="位置与旋转" defaultOpen={false}>
           <div className="field-grid">
             <NumberField label="X 位置" value={cabinet.position[0]} suffix="mm" onChange={(v) => updateCabinet(cabinet.id, { position: [v, cabinet.position[1], cabinet.position[2]] }, false)} />
             <NumberField label="Y 位置" value={cabinet.position[1]} suffix="mm" onChange={(v) => updateCabinet(cabinet.id, { position: [cabinet.position[0], v, cabinet.position[2]] }, false)} />
             <NumberField label="Z 位置" value={cabinet.position[2]} suffix="mm" onChange={(v) => updateCabinet(cabinet.id, { position: [cabinet.position[0], cabinet.position[1], v] }, false)} />
           </div>
           <NumberField label="水平旋转" value={(cabinet.rotationY * 180) / Math.PI} suffix="°" step={5} onChange={(v) => updateCabinet(cabinet.id, { rotationY: (v * Math.PI) / 180 }, false)} />
-        </Section>
+        </Section>)}
 
         {panel && <PanelProps cabinet={cabinet} panel={panel} update={updatePanel} remove={removePanel} />}
         {door && <DoorProps cabinet={cabinet} door={door} update={updateDoor} toggle={() => toggleDoor(cabinet.id, door.id)} />}
@@ -217,7 +231,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
         {measuring && (
           <Section title="测量结果">
             <div className="measure-box">
-              <div><span>柜体尺寸</span><strong>{cabinet.width} × {cabinet.height} × {cabinet.depth} mm</strong></div>
+              {!isFree && <div><span>柜体尺寸</span><strong>{cabinet.width} × {cabinet.height} × {cabinet.depth} mm</strong></div>}
               <div><span>板材数量</span><strong>{cabinet.panels.length} 块</strong></div>
               {panel && <div><span>选中板件</span><strong>{panel.size.map((v) => Math.round(v)).join(' × ')} mm</strong></div>}
               {door && <div><span>选中门板</span><strong>{door.size.map((v) => Math.round(v)).join(' × ')} mm</strong></div>}
@@ -258,7 +272,7 @@ function MaterialSection({ cabinet, materials, materialId, targetLabel, partName
     if (forked) {
       toast(partName
         ? `已为「${partName}」单独复制材质并修改，其他部件不变`
-        : `已为柜体「${cabinet.name}」单独复制材质并修改，其他柜体与五金不变`)
+        : `已为${cabinet.freeform ? '自由拼装区' : '柜体'}「${cabinet.name}」单独复制材质并修改，其他${cabinet.freeform ? '板件与五金' : '柜体与五金'}不变`)
     }
   }
 
@@ -266,7 +280,7 @@ function MaterialSection({ cabinet, materials, materialId, targetLabel, partName
     const id = uid()
     addMaterial({ ...material, id, name: `${material.name} 副本` })
     applyMaterial(cabinet.id, id)
-    toast(partName ? `已另存并应用到「${partName}」` : '已另存并应用到整柜')
+    toast(partName ? `已另存并应用到「${partName}」` : (cabinet.freeform ? '已另存并应用到整个自由拼装区' : '已另存并应用到整柜'))
   }
 
   const changeType = (type: MaterialType) => {
@@ -350,7 +364,9 @@ function MaterialSection({ cabinet, materials, materialId, targetLabel, partName
       <div className="field-note">
         {partName
           ? `只改当前选中的「${partName}」：若它正与其他部件共用材质，会自动复制出一份专属材质再修改，其他部件、柜体和五金都不受影响。`
-          : `改颜色会应用到整个柜体「${cabinet.name}」的板件、门板与抽屉（五金保持自身材质）；若该材质还被其他柜体或五金使用，会自动复制一份，不会误改它们。`}
+          : cabinet.freeform
+            ? `改颜色会应用到整个自由拼装区「${cabinet.name}」的所有板件（五金保持自身材质）；若该材质还被其他柜体或部件使用，会自动复制一份，不会误改它们。`
+            : `改颜色会应用到整个柜体「${cabinet.name}」的板件、门板与抽屉（五金保持自身材质）；若该材质还被其他柜体或五金使用，会自动复制一份，不会误改它们。`}
       </div>
     </Section>
   )
