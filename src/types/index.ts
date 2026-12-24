@@ -146,6 +146,8 @@ export interface Panel {
   /** 自定义二维轮廓（相对板件中心，单位 mm），配合 extrudeAxis 生成真实异形几何 */
   shapePoints?: Vec2[]
   extrudeAxis?: 'z' | 'y'
+  /** 用户通过手写笔/鼠标拖动等方式手动改过尺寸/位置/旋转：重算柜体时保持该修改 */
+  customized?: boolean
   trace?: Trace
 }
 
@@ -163,6 +165,8 @@ export interface Door {
   isOpen: boolean
   openAngle: number
   hingeSide: 'left' | 'right'
+  /** 手动改过尺寸/位置：重算时保持 */
+  customized?: boolean
   trace?: Trace
 }
 
@@ -177,6 +181,8 @@ export interface Drawer {
   extension: number
   softClose: boolean
   frontThickness: number
+  /** 手动改过尺寸/位置：重算时保持 */
+  customized?: boolean
   trace?: Trace
 }
 
@@ -306,4 +312,9 @@ export interface ProjectMeta {
 }
 
 export type ViewMode = '3d' | 'front' | 'side' | 'top' | 'structure' | 'outline'
-export type ToolMode = 'select' | 'move' | 'rotate'
+/** select=点选/拖动手柄缩放，move=移动，rotate=旋转，openclose=点门板/抽屉开关，add=点内部加层板/隔板，cut=划直线切割板件 */
+export type ToolMode = 'select' | 'move' | 'rotate' | 'openclose' | 'add' | 'cut'
+/** 点击选择目标：part=选中单个板件/门板/抽屉/五金，whole=选中整个柜体 */
+export type SelectScope = 'part' | 'whole'
+/** 加板工具添加的板件类型 */
+export type AddBoardKind = 'shelf' | 'divider'

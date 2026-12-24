@@ -157,6 +157,13 @@ a { color: inherit; }
   padding: 0 12px; background: var(--panel); border-bottom: 1px solid var(--line);
 }
 .toolbar-left, .toolbar-center, .toolbar-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.toolbar-left, .toolbar-right { flex: none; }
+.toolbar-center {
+  flex: 1 1 auto; min-width: 0; justify-content: flex-start;
+  overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none;
+}
+.toolbar-center::-webkit-scrollbar { display: none; }
+.toolbar-center > * { flex: none; }
 .toolbar-divider { width: 1px; height: 22px; background: var(--line); margin: 0 5px; }
 .icon-btn, .tool-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px;
@@ -312,7 +319,8 @@ a { color: inherit; }
 /* 2D 图纸样式 */
 .dim line { stroke: #d1483f; }
 .dim-label-bg { fill: #fff; stroke: #d1483f; }
-.dim-label { fill: #b93a32; font-weight: 600; }
+.dim-label { fill: #b93a32; font-weight: 600; pointer-events: none; }
+.dim-label-bg { pointer-events: none; }
 .dim-label-sr { display: none; }
 .svg-part { cursor: pointer; }
 .outline-vertex { cursor: grab; }
@@ -361,6 +369,23 @@ a { color: inherit; }
 ::-webkit-scrollbar-thumb:hover { background: #4d5665; }
 
 /* ---------- 响应式 ---------- */
+/* 工具栏项目变多后：窄于 1500px 时折成两行（第一行文件/返回，第二行全部工具），保证手写笔工具一目了然 */
+@media (max-width: 1500px) {
+  .toolbar { flex-wrap: wrap; height: auto; min-height: 54px; padding: 5px 10px; row-gap: 4px; }
+  .toolbar-left { order: 1; flex: 1 1 auto; }
+  .toolbar-right { order: 2; }
+  .toolbar-center {
+    order: 3; flex: 1 0 100%; padding-top: 4px; border-top: 1px solid var(--line);
+    gap: 4px;
+  }
+  .toolbar-center .tool-btn { padding: 0 6px; font-size: 11px; }
+  .toolbar-center .icon-btn { width: 28px; }
+  .toolbar-center .toolbar-divider { margin: 0 3px; }
+  .toolbar-center .tool-options button { padding: 0 6px; font-size: 10px; }
+}
+@media (max-width: 1024px) {
+  .toolbar-center .tool-label.optional { display: none; }
+}
 @media (max-width: 1180px) {
   .library, .properties { width: 210px; }
   .desktop-hint { display: none; }
@@ -370,13 +395,6 @@ a { color: inherit; }
   .hero { grid-template-columns: 1fr; padding-top: 44px; }
   .hero-visual { order: -1; }
   .hero-canvas { max-width: 400px; }
-  .toolbar { overflow: hidden; }
-  .toolbar-left, .toolbar-right { flex: none; }
-  .toolbar-center {
-    flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden;
-    scrollbar-width: none; -ms-overflow-style: none;
-  }
-  .toolbar-center::-webkit-scrollbar { display: none; }
   .toolbar-center .toolbar-divider { display: none; }
   .editor-body { position: relative; overflow: hidden; }
   .library, .properties { position: absolute; top: 40px; bottom: 0; z-index: 30; width: 260px; max-width: 82vw; transition: transform .2s; }
@@ -515,3 +533,71 @@ a { color: inherit; }
 }
 .delete-footer .spacer { flex: 1; }
 .delete-note { font-size: 10px; color: var(--text-dim); line-height: 1.6; margin-top: 10px; }
+
+/* ---------- 手写笔 / 平板交互（选择整体/组件、缩放、切割、加板、开合） ---------- */
+.viewport-inner { touch-action: none; }
+.viewport-inner canvas, .view2d-svg { touch-action: none; user-select: none; -webkit-user-select: none; }
+.view-tabs .scope-switch {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px; margin-right: 4px;
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); flex: none;
+}
+.scope-switch .scope-label {
+  display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--text-dim);
+  padding: 0 6px; white-space: nowrap;
+}
+.view-tabs .scope-switch button {
+  height: 26px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--text-dim); font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.view-tabs .scope-switch button:hover { background: var(--panel-3); color: var(--text); }
+.view-tabs .scope-switch button.active { background: var(--accent); color: #fff; }
+.view-tabs .scope-switch button.active:hover { background: var(--accent-hover); color: #fff; }
+.tool-options {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px; flex: none;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2);
+}
+.tool-options button {
+  height: 26px; padding: 0 8px; border: 0; border-radius: 5px; background: transparent;
+  color: var(--text-dim); font-size: 11px; cursor: pointer; white-space: nowrap;
+}
+.tool-options button.active { background: var(--accent-soft); color: #7ab4ff; }
+
+.resize-handle { fill: #ffffff; stroke: #2f7de1; stroke-width: 2.4; cursor: grab; touch-action: none; }
+.resize-handle:hover { fill: #e8f2ff; }
+.resize-handle:active { cursor: grabbing; }
+.resize-handle.cabinet { fill: #fff7e6; stroke: #d98a1f; }
+.cabinet-selected-box { stroke: #2f7de1; stroke-width: 1.5; stroke-dasharray: 8 5; pointer-events: none; }
+.cut-preview { pointer-events: none; }
+.cut-preview-line { stroke: #e05252; stroke-width: 3; stroke-dasharray: 10 6; stroke-linecap: round; }
+.cut-preview-dot { fill: #e05252; stroke: #fff; stroke-width: 2; }
+
+.cut-overlay { position: absolute; inset: 0; z-index: 5; cursor: crosshair; touch-action: none; }
+.cut-overlay-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.cut-overlay-svg line {
+  stroke: #ff5a3c; stroke-width: 3.5; stroke-dasharray: 12 7; stroke-linecap: round;
+  filter: drop-shadow(0 0 4px rgba(255, 90, 60, .6));
+}
+.cut-overlay-svg circle { fill: #ff5a3c; stroke: #fff; stroke-width: 2; }
+.cut-overlay-svg text {
+  fill: #ffd7c9; font-size: 13px; font-weight: 700; paint-order: stroke; stroke: #1b1f26; stroke-width: 4px;
+}
+.cut-overlay-hint {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  background: rgba(15, 17, 21, .82); color: #ffd7c9; padding: 9px 16px; border-radius: 9px;
+  font-size: 12px; pointer-events: none; border: 1px solid rgba(255, 90, 60, .5);
+  white-space: nowrap; max-width: 92%; overflow: hidden; text-overflow: ellipsis;
+}
+@media (max-width: 900px) {
+  .scope-switch .scope-label { display: none; }
+}
+@media (max-width: 640px) {
+  .tool-options button { font-size: 10px; padding: 0 6px; }
+  .view-tabs .scope-switch button { padding: 0 7px; font-size: 11px; }
+  .cut-overlay-hint { font-size: 11px; white-space: normal; text-align: center; width: 82%; }
+}
+
+@media (max-width: 1180px) {
+  .toolbar-center { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; -ms-overflow-style: none; }
+  .toolbar-center::-webkit-scrollbar { display: none; }
+  .toolbar-center .toolbar-divider { display: none; }
+}

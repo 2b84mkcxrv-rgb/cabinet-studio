@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
+import type { ThreeEvent } from '@react-three/fiber'
 import { Edges, OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
-import type { Annotation, Cabinet, Door, Drawer, Hardware, Material, Panel } from '../types'
+import type { AddBoardKind, Annotation, Cabinet, Door, Drawer, Hardware, Material, Panel, Vec3 } from '../types'
 import { mmToM } from '../engine/geometry'
 import { resolveAnnotation } from '../engine/annotations'
+import { resizeBox, resizeCabinetBox } from '../engine/edit'
 import { findMaterial } from '../data/materials'
 import { makeExtrudeGeometry, materialProps } from '../utils/threeMaterials'
 import type { ThreeMaterialProps } from '../utils/threeMaterials'
@@ -12,6 +14,23 @@ import { createLabelTexture } from '../utils/labelTexture'
 import { useStore } from '../store/useStore'
 
 const v3 = (p: [number, number, number]): [number, number, number] => [mmToM(p[0]), mmToM(p[1]), mmToM(p[2])]
+const Y_AXIS = new THREE.Vector3(0, 1, 0)
+const AXIS_COLORS = ['#e05252', '#45b06a', '#3f8fe0'] as const
+
+/** 世界坐标（米）转柜体局部毫米坐标 */
+function worldToCabinetLocal(cabinet: Cabinet, point: THREE.Vector3): [number, number, number] {
+  const rel = new THREE.Vector3(
+    point.x - mmToM(cabinet.position[0]),
+    point.y - mmToM(cabinet.position[1]),
+    point.z - mmToM(cabinet.position[2]),
+  )
+  rel.applyAxisAngle(Y_AXIS, -cabinet.rotationY)
+  return [rel.x * 1000, rel.y * 1000, rel.z * 1000]
+}
+
+function clickDelta(e: { delta?: number }): number {
+  return typeof e.delta === 'number' ? e.delta : 0
+}
 
 interface DragState {
   target: 'cabinet' | 'panel' | 'hardware' | 'annotation'
@@ -28,6 +47,9 @@ interface DragState {
 function useDragHandlers() {
   const { gl, camera } = useThree()
   const drag = useRef<DragState | null>(null)
+  const controls = useThree((s) => s.controls) as { enabled: boolean } | null
+  const controlsRef = useRef(controls)
+  controlsRef.current = controls
   const tool = useStore((s) => s.tool)
   const beginDrag = useStore((s) => s.beginDrag)
   const liveUpdateCabinet = useStore((s) => s.liveUpdateCabinet)
@@ -39,7 +61,7 @@ function useDragHandlers() {
     const el = gl.domElement
     const onMove = (e: PointerEvent) => {
       const d = drag.current
-      if (!d || tool === 'select') return
+      if (!d || (tool !== 'move' && tool !== 'rotate')) return
       const dx = e.clientX - d.startX
       const dy = e.clientY - d.startY
       if (!d.moved) {
@@ -63,6 +85,7 @@ function useDragHandlers() {
     const onUp = () => {
       const d = drag.current
       drag.current = null
+      if (controlsRef.current) controlsRef.current.enabled = true
       if (d?.moved) commitDrag()
     }
     el.addEventListener('pointermove', onMove)
@@ -74,7 +97,9 @@ function useDragHandlers() {
   }, [gl, camera, tool, beginDrag, liveUpdateCabinet, liveUpdatePart, liveUpdateAnnotation, commitDrag])
 
   return (state: Omit<DragState, 'startX' | 'startY' | 'moved'>, e: { clientX: number; clientY: number }) => {
-    if (tool === 'select') return
+    if (tool !== 'move' && tool !== 'rotate') return
+    // 拖部件时暂停轨道相机，避免“一边移动部件一边转视角”
+    if (controlsRef.current) controlsRef.current.enabled = false
     drag.current = { ...state, startX: e.clientX, startY: e.clientY, moved: false }
   }
 }
@@ -83,7 +108,7 @@ interface PartProps {
   cabinet: Cabinet
   wireframe: boolean
   selected: boolean
-  onSelect: (e: { stopPropagation: () => void }) => void
+  onSelect: (e: ThreeEvent<MouseEvent>) => void
   startDrag: (state: Omit<DragState, 'startX' | 'startY' | 'moved'>, e: { clientX: number; clientY: number }) => void
 }
 
@@ -99,8 +124,10 @@ function PanelMesh({ panel, materials, wireframe, selected, onSelect, startDrag,
       position={v3(panel.position)}
       rotation={panel.rotation}
       visible={panel.visible}
-      onClick={(e) => { e.stopPropagation(); onSelect(e) }}
+      onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
       onPointerDown={(e) => {
+        const tool = useStore.getState().tool
+        if (tool !== 'move' && tool !== 'rotate') return
         if (panel.locked) return
         e.stopPropagation()
         startDrag({ target: 'panel', cabinetId: cabinet.id, partId: panel.id, original: panel.position, originalRotation: panel.rotation[1] }, e as unknown as { clientX: number; clientY: number })
@@ -144,7 +171,8 @@ function DoorMesh({ door, materials, wireframe, selected, onSelect, cabinet }: P
       <group ref={pivot} position={isVertical ? [0, -h / 2, 0] : [hingeSign * -w / 2, 0, 0]}>
         <mesh
           position={isVertical ? [0, h / 2, 0] : [hingeSign * w / 2, 0, 0]}
-          onClick={(e) => { e.stopPropagation(); onSelect(e) }}
+          onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
+          onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().toggleDoor(cabinet.id, door.id) }}
           castShadow
           receiveShadow
         >
@@ -177,7 +205,8 @@ function DrawerMesh({ drawer, panels, materials, wireframe, selected, onSelect, 
               position={[mmToM(p.position[0] - drawer.position[0]), mmToM(p.position[1] - drawer.position[1]), mmToM(p.position[2] - drawer.position[2])]}
               rotation={p.rotation}
               visible={p.visible}
-              onClick={(e) => { e.stopPropagation(); onSelect(e) }}
+              onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
+              onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().toggleDrawer(cabinet.id, drawer.id) }}
               castShadow
             >
               <boxGeometry args={v3(p.size)} />
@@ -186,7 +215,9 @@ function DrawerMesh({ drawer, panels, materials, wireframe, selected, onSelect, 
             </mesh>
           )
         })}
-        <mesh position={[0, 0, mmToM(drawer.size[2] / 2 + 60)]} onClick={(e) => { e.stopPropagation(); onSelect(e) }}>
+        <mesh position={[0, 0, mmToM(drawer.size[2] / 2 + 60)]}
+          onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
+          onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().toggleDrawer(cabinet.id, drawer.id) }}>
           <boxGeometry args={[mmToM(drawer.size[0] * 0.35), mmToM(18), mmToM(24)]} />
           <meshStandardMaterial color="#b9a077" metalness={0.8} roughness={0.3} />
         </mesh>
@@ -453,8 +484,10 @@ function HardwareMesh({ hardware, materials, wireframe, selected, onSelect, star
       ref={ref}
       position={v3(hardware.position)}
       rotation={hardware.rotation}
-      onClick={(e) => { e.stopPropagation(); onSelect(e) }}
+      onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
       onPointerDown={(e) => {
+        const tool = useStore.getState().tool
+        if (tool !== 'move' && tool !== 'rotate') return
         e.stopPropagation()
         startDrag({ target: 'hardware', cabinetId: cabinet.id, partId: hardware.id, original: hardware.position, originalRotation: hardware.rotation[1] }, e as unknown as { clientX: number; clientY: number })
       }}
@@ -484,7 +517,7 @@ function AnnotationLabel({ cabinet, annotation, selected, onSelect, startDrag }:
   cabinet: Cabinet
   annotation: Annotation
   selected: boolean
-  onSelect: (e: { stopPropagation: () => void }) => void
+  onSelect: (e: ThreeEvent<MouseEvent>) => void
   startDrag: (state: Omit<DragState, 'startX' | 'startY' | 'moved'>, e: { clientX: number; clientY: number }) => void
 }) {
   const resolved = useMemo(() => resolveAnnotation(cabinet, annotation), [cabinet, annotation])
@@ -518,8 +551,10 @@ function AnnotationLabel({ cabinet, annotation, selected, onSelect, startDrag }:
       <sprite
         scale={[label.width, label.height, 1]}
         renderOrder={10}
-        onClick={(e) => { e.stopPropagation(); onSelect(e) }}
+        onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
         onPointerDown={(e) => {
+          const tool = useStore.getState().tool
+          if (tool !== 'move' && tool !== 'rotate') return
           e.stopPropagation()
           startDrag({ target: 'annotation', cabinetId: cabinet.id, partId: annotation.id, original: resolved.position, originalRotation: 0 }, e as unknown as { clientX: number; clientY: number })
         }}
@@ -539,6 +574,182 @@ function AnnotationLabel({ cabinet, annotation, selected, onSelect, startDrag }:
   )
 }
 
+interface ResizeTarget {
+  type: 'cabinet' | 'part'
+  partKind?: 'panel' | 'door' | 'drawer'
+  id: string
+  center: Vec3
+  size: Vec3
+}
+
+interface ResizeDragState extends ResizeTarget {
+  cabinetId: string
+  axis: 0 | 1 | 2
+  sign: 1 | -1
+  startClientX: number
+  startClientY: number
+  ux: number
+  uy: number
+  pixPerM: number
+  width: number
+  height: number
+  depth: number
+  cabPosition: Vec3
+  moved: boolean
+}
+
+/** 选中板件/门板/抽屉（组件模式）或整个柜体（整体模式）后显示的 6 向缩放手柄，可用手写笔直接拖动调尺寸 */
+function ResizeGizmo({ cabinet }: { cabinet: Cabinet }) {
+  const camera = useThree((s) => s.camera)
+  const gl = useThree((s) => s.gl)
+  const selection = useStore((s) => s.selection)
+  const selectScope = useStore((s) => s.selectScope)
+  const selectedCabinetId = useStore((s) => s.selectedCabinetId)
+  const tool = useStore((s) => s.tool)
+  const dragRef = useRef<ResizeDragState | null>(null)
+  const cameraRef = useRef(camera)
+  cameraRef.current = camera
+  const controls = useThree((s) => s.controls) as { enabled: boolean } | null
+  const controlsRef = useRef(controls)
+  controlsRef.current = controls
+
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current
+      if (!d) return
+      const movedPx = Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY)
+      if (!d.moved) {
+        if (movedPx < 3) return
+        d.moved = true
+        useStore.getState().beginDrag()
+      }
+      const dx = e.clientX - d.startClientX
+      const dy = e.clientY - d.startClientY
+      const alongPx = dx * d.ux + dy * d.uy
+      const deltaMm = (alongPx / Math.max(0.0001, d.pixPerM)) * 1000
+      const step = useStore.getState().project?.settings.snap ?? 1
+      if (d.type === 'cabinet') {
+        const res = resizeCabinetBox(
+          { width: d.width, height: d.height, depth: d.depth, position: d.cabPosition },
+          d.axis, d.sign, deltaMm, 100, step,
+        )
+        useStore.getState().liveResizeCabinet(d.cabinetId, res)
+      } else if (d.partKind) {
+        const res = resizeBox(d.size, d.center, d.axis, d.sign, deltaMm, 10, step)
+        useStore.getState().liveUpdatePartSize(d.cabinetId, d.partKind, d.id, { size: res.size, position: res.position })
+      }
+    }
+    const onUp = () => {
+      const d = dragRef.current
+      dragRef.current = null
+      if (controlsRef.current) controlsRef.current.enabled = true
+      if (d?.moved) useStore.getState().commitDrag()
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+  }, [])
+
+  const onStart = (e: ThreeEvent<PointerEvent>, target: ResizeTarget, axis: 0 | 1 | 2, sign: 1 | -1) => {
+    e.stopPropagation()
+    // 拖缩放手柄时暂停轨道旋转，松手后恢复
+    if (controlsRef.current) controlsRef.current.enabled = false
+    const cam = cameraRef.current
+    const rect = gl.domElement.getBoundingClientRect()
+    const localHandle = new THREE.Vector3(
+      mmToM(target.center[0] + (axis === 0 ? (target.size[0] / 2) * sign : 0)),
+      mmToM(target.center[1] + (axis === 1 ? (target.size[1] / 2) * sign : 0)),
+      mmToM(target.center[2] + (axis === 2 ? (target.size[2] / 2) * sign : 0)),
+    )
+    const world = localHandle.applyAxisAngle(Y_AXIS, cabinet.rotationY).add(new THREE.Vector3(
+      mmToM(cabinet.position[0]), mmToM(cabinet.position[1]), mmToM(cabinet.position[2]),
+    ))
+    const axisWorld = new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0).applyAxisAngle(Y_AXIS, cabinet.rotationY)
+    const p0 = world.clone().project(cam)
+    const p1 = world.clone().add(axisWorld.clone().multiplyScalar(0.25)).project(cam)
+    const sdx = ((p1.x - p0.x) * rect.width) / 2
+    const sdy = (-(p1.y - p0.y) * rect.height) / 2
+    const norm = Math.hypot(sdx, sdy)
+    let ux = 0, uy = -1, pixPerM: number
+    if (norm > 1.5) {
+      ux = sdx / norm
+      uy = sdy / norm
+      pixPerM = norm / 0.25
+    } else {
+      // 该轴几乎正对镜头（屏幕投影很短）时退化为竖直拖动
+      const dist = cam.position.distanceTo(world)
+      const fov = (cam as THREE.PerspectiveCamera).fov ?? 45
+      pixPerM = rect.height / (2 * Math.max(0.2, dist) * Math.tan((fov * Math.PI) / 360))
+    }
+    dragRef.current = {
+      ...target,
+      cabinetId: cabinet.id,
+      axis,
+      sign,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      ux,
+      uy,
+      pixPerM,
+      width: cabinet.width,
+      height: cabinet.height,
+      depth: cabinet.depth,
+      cabPosition: [...cabinet.position] as Vec3,
+      moved: false,
+    }
+  }
+
+  if (!cabinet.visible || tool !== 'select') return null
+  let target: ResizeTarget | null = null
+  if (selectScope === 'whole' && selectedCabinetId === cabinet.id && !cabinet.locked) {
+    target = {
+      type: 'cabinet', id: cabinet.id,
+      center: [cabinet.width / 2, cabinet.height / 2, cabinet.depth / 2],
+      size: [cabinet.width, cabinet.height, cabinet.depth],
+    }
+  } else if (selectScope === 'part' && selection && selection.kind !== 'annotation') {
+    if (selection.kind === 'panel') {
+      const p = cabinet.panels.find((x) => x.id === selection.id)
+      if (p && !p.locked && p.visible) target = { type: 'part', partKind: 'panel', id: p.id, center: p.position, size: p.size }
+    } else if (selection.kind === 'door') {
+      const d = cabinet.doors.find((x) => x.id === selection.id)
+      if (d && d.visible) target = { type: 'part', partKind: 'door', id: d.id, center: d.position, size: d.size }
+    } else if (selection.kind === 'drawer') {
+      const d = cabinet.drawers.find((x) => x.id === selection.id)
+      if (d && d.visible) target = { type: 'part', partKind: 'drawer', id: d.id, center: d.position, size: d.size }
+    }
+  }
+  if (!target) return null
+
+  const handles: Array<{ key: string; pos: Vec3; axis: 0 | 1 | 2; sign: 1 | -1 }> = []
+  for (const axis of [0, 1, 2] as const) {
+    for (const sign of [-1, 1] as const) {
+      const pos: Vec3 = [
+        target.center[0] + (axis === 0 ? (target.size[0] / 2) * sign : 0),
+        target.center[1] + (axis === 1 ? (target.size[1] / 2) * sign : 0),
+        target.center[2] + (axis === 2 ? (target.size[2] / 2) * sign : 0),
+      ]
+      handles.push({ key: `${axis}${sign > 0 ? '+' : '-'}`, pos, axis, sign })
+    }
+  }
+  return (
+    <group>
+      {handles.map((h) => (
+        <mesh key={h.key} position={v3(h.pos)} renderOrder={30} frustumCulled={false}
+          onPointerDown={(e) => onStart(e, target!, h.axis, h.sign)}>
+          <sphereGeometry args={[target.type === 'cabinet' ? 0.075 : 0.055, 14, 10]} />
+          <meshBasicMaterial color={AXIS_COLORS[h.axis]} depthTest={false} transparent opacity={0.95} toneMapped={false} />
+        </mesh>
+      ))}
+    </group>
+  )
+}
+
 function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, startDrag }: {
   cabinet: Cabinet
   materials: Material[]
@@ -547,17 +758,44 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
   selection: { kind: string; id: string } | null
   startDrag: ReturnType<typeof useDragHandlers>
 }) {
-  const selectCabinet = useStore((s) => s.selectCabinet)
-  const selectPart = useStore((s) => s.selectPart)
-  const onSelectPart = (kind: string, id: string) => (e: { stopPropagation: () => void }) => {
+  const selectScope = useStore((s) => s.selectScope)
+  const selectedCabinetId = useStore((s) => s.selectedCabinetId)
+  const tool = useStore((s) => s.tool)
+  const onSelectPart = (kind: string, id: string) => (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation()
-    selectCabinet(cabinet.id)
-    selectPart({ kind: kind as 'panel', id })
+    if (clickDelta(e) > 6) return
+    const s = useStore.getState()
+    if (s.tool === 'add') {
+      // 点柜体内部任意位置：按落点加层板或竖隔板
+      const local = worldToCabinetLocal(cabinet, e.point)
+      s.addBoardAt(cabinet.id, s.addKind, { x: local[0], y: local[1] })
+      return
+    }
+    if (s.tool === 'openclose') {
+      if (kind === 'door') s.toggleDoor(cabinet.id, id)
+      else if (kind === 'drawer') s.toggleDrawer(cabinet.id, id)
+      return
+    }
+    s.selectCabinet(cabinet.id)
+    if (s.selectScope === 'whole') {
+      s.selectPart(null)
+      return
+    }
+    s.selectPart({ kind: kind as 'panel', id })
   }
   const drawerPanelIds = new Set(cabinet.drawers.flatMap((d) => cabinet.panels.filter((p) => p.groupId === d.id).map((p) => p.id)))
   if (!cabinet.visible) return null
+  const wholeSelected = selectScope === 'whole' && selectedCabinetId === cabinet.id
   return (
-    <group position={v3(cabinet.position)} rotation={[0, cabinet.rotationY, 0]} onClick={(e) => { e.stopPropagation(); selectCabinet(cabinet.id); selectPart(null) }}>
+    <group position={v3(cabinet.position)} rotation={[0, cabinet.rotationY, 0]}
+      onClick={(e) => {
+        if (clickDelta(e) > 6) return
+        e.stopPropagation()
+        const s = useStore.getState()
+        if (s.tool === 'add' || s.tool === 'cut') return
+        s.selectCabinet(cabinet.id)
+        s.selectPart(null)
+      }}>
       {cabinet.panels.filter((p) => !drawerPanelIds.has(p.id)).map((p) => (
         <PanelMesh key={p.id} cabinet={cabinet} panel={p} materials={materials} wireframe={wireframe}
           selected={selection?.id === p.id} onSelect={onSelectPart('panel', p.id)} startDrag={startDrag} />
@@ -578,14 +816,41 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
       {(cabinet.annotations ?? []).map((a) => (
         <AnnotationLabel key={a.id} cabinet={cabinet} annotation={a}
           selected={selection?.kind === 'annotation' && selection.id === a.id}
-          onSelect={(e) => { e.stopPropagation(); selectCabinet(cabinet.id); selectPart({ kind: 'annotation', id: a.id }) }}
+          onSelect={(e) => {
+            e.stopPropagation()
+            if (clickDelta(e) > 6) return
+            const s = useStore.getState()
+            if (s.tool === 'openclose') return
+            s.selectCabinet(cabinet.id)
+            if (s.selectScope === 'whole') { s.selectPart(null); return }
+            s.selectPart({ kind: 'annotation', id: a.id })
+          }}
           startDrag={startDrag} />
       ))}
+      {wholeSelected && tool !== 'cut' && (
+        <mesh position={[mmToM(cabinet.width / 2), mmToM(cabinet.height / 2), mmToM(cabinet.depth / 2)]} raycast={() => null}>
+          <boxGeometry args={[mmToM(cabinet.width + 24), mmToM(cabinet.height + 24), mmToM(cabinet.depth + 24)]} />
+          <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+          <Edges color="#4da3ff" threshold={1} />
+        </mesh>
+      )}
+      <ResizeGizmo cabinet={cabinet} />
     </group>
   )
 }
 
-function Scene() {
+type CameraRef = { current: THREE.Camera | null }
+
+function CameraBridge({ cameraRef }: { cameraRef: CameraRef }) {
+  const camera = useThree((s) => s.camera)
+  useEffect(() => {
+    cameraRef.current = camera
+    return () => { if (cameraRef.current === camera) cameraRef.current = null }
+  }, [camera, cameraRef])
+  return null
+}
+
+function Scene({ cameraRef }: { cameraRef: CameraRef }) {
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
   const showDoors = useStore((s) => s.showDoors)
@@ -594,6 +859,7 @@ function Scene() {
   if (!project) return null
   return (
     <>
+      <CameraBridge cameraRef={cameraRef} />
       <color attach="background" args={['#1b1f26']} />
       <fog attach="fog" args={['#1b1f26', 12, 32]} />
       <ambientLight intensity={0.85} />
@@ -614,15 +880,177 @@ function Scene() {
   )
 }
 
+interface CutPreview3D { x1: number; y1: number; x2: number; y2: number; orientation: 'horizontal' | 'vertical' }
+interface CutDrag3D {
+  cabinetId: string
+  startLocal: [number, number]
+  startClientX: number
+  startClientY: number
+  moved: boolean
+}
+
+function snapVal(value: number, step: number): number {
+  if (!step || step <= 0) return value
+  return Math.round(value / step) * step
+}
+
 export function View3D() {
+  const tool = useStore((s) => s.tool)
+  const selectScope = useStore((s) => s.selectScope)
+  const addKind = useStore((s) => s.addKind)
+  const selectedCabinetId = useStore((s) => s.selectedCabinetId)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const cameraRef = useRef<THREE.Camera | null>(null)
+  const cutDragRef = useRef<CutDrag3D | null>(null)
+  const [cutPreview, setCutPreview] = useState<CutPreview3D | null>(null)
+
+  const getCanvas = () => wrapRef.current?.querySelector('canvas') ?? null
+
+  const pointerToLocal = (clientX: number, clientY: number, cab: Cabinet): [number, number] | null => {
+    const camera = cameraRef.current
+    const canvas = getCanvas()
+    if (!camera || !canvas) return null
+    const rect = canvas.getBoundingClientRect()
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1)
+    const ray = new THREE.Raycaster()
+    ray.setFromCamera(ndc, camera)
+    const rot = new THREE.Matrix4().makeRotationY(cab.rotationY)
+    const normal = new THREE.Vector3(0, 0, 1).applyMatrix4(rot)
+    const posM = new THREE.Vector3(mmToM(cab.position[0]), mmToM(cab.position[1]), mmToM(cab.position[2]))
+    const center = posM.clone().add(new THREE.Vector3(mmToM(cab.width / 2), mmToM(cab.height / 2), mmToM(cab.depth / 2)).applyMatrix4(rot))
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, center)
+    const hit = new THREE.Vector3()
+    if (!ray.ray.intersectPlane(plane, hit)) return null
+    const local = hit.sub(posM).applyAxisAngle(Y_AXIS, -cab.rotationY)
+    return [local.x * 1000, local.y * 1000]
+  }
+
+  const localToOverlay = (xMm: number, yMm: number, cab: Cabinet): [number, number] | null => {
+    const camera = cameraRef.current
+    const canvas = getCanvas()
+    const wrap = wrapRef.current
+    if (!camera || !canvas || !wrap) return null
+    const rot = new THREE.Matrix4().makeRotationY(cab.rotationY)
+    const posM = new THREE.Vector3(mmToM(cab.position[0]), mmToM(cab.position[1]), mmToM(cab.position[2]))
+    const world = new THREE.Vector3(mmToM(xMm), mmToM(yMm), mmToM(cab.depth)).applyMatrix4(rot).add(posM)
+    world.project(camera)
+    const canvasRect = canvas.getBoundingClientRect()
+    const wrapRect = wrap.getBoundingClientRect()
+    return [
+      (world.x * 0.5 + 0.5) * canvasRect.width + (canvasRect.left - wrapRect.left),
+      (-world.y * 0.5 + 0.5) * canvasRect.height + (canvasRect.top - wrapRect.top),
+    ]
+  }
+
+  const buildSnappedCut = (cab: Cabinet, startLocal: [number, number], curLocal: [number, number], step: number) => {
+    const [sx, sy] = startLocal
+    const [ex, ey] = curLocal
+    const dx = ex - sx
+    const dy = ey - sy
+    if (Math.abs(dx) >= Math.abs(dy)) {
+      const y = snapVal((sy + ey) / 2, step)
+      return {
+        orientation: 'horizontal' as const,
+        coord: y,
+        span: [Math.min(sx, ex), Math.max(sx, ex)] as [number, number],
+        endpoints: [[sx, y], [ex, y]] as [[number, number], [number, number]],
+      }
+    }
+    const x = snapVal((sx + ex) / 2, step)
+    return {
+      orientation: 'vertical' as const,
+      coord: x,
+      span: [Math.min(sy, ey), Math.max(sy, ey)] as [number, number],
+      endpoints: [[x, sy], [x, ey]] as [[number, number], [number, number]],
+    }
+  }
+
+  const onCutDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const s = useStore.getState()
+    const cab = s.project?.cabinets.find((c) => c.id === selectedCabinetId) ?? s.project?.cabinets[0]
+    if (!cab) return
+    const local = pointerToLocal(e.clientX, e.clientY, cab)
+    if (!local) return
+    e.preventDefault()
+    e.stopPropagation()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    cutDragRef.current = { cabinetId: cab.id, startLocal: local, startClientX: e.clientX, startClientY: e.clientY, moved: false }
+    const p = localToOverlay(local[0], local[1], cab)
+    if (p) setCutPreview({ x1: p[0], y1: p[1], x2: p[0], y2: p[1], orientation: 'horizontal' })
+  }
+
+  const onCutMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = cutDragRef.current
+    if (!d) return
+    const s = useStore.getState()
+    const cab = s.project?.cabinets.find((c) => c.id === d.cabinetId)
+    if (!cab) return
+    if (Math.hypot(e.clientX - d.startClientX, e.clientY - d.startClientY) > 3) d.moved = true
+    const cur = pointerToLocal(e.clientX, e.clientY, cab)
+    if (!cur) return
+    const step = s.project?.settings.snap ?? 0
+    const snapped = buildSnappedCut(cab, d.startLocal, cur, step)
+    const a = localToOverlay(snapped.endpoints[0][0], snapped.endpoints[0][1], cab)
+    const b = localToOverlay(snapped.endpoints[1][0], snapped.endpoints[1][1], cab)
+    if (a && b) setCutPreview({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], orientation: snapped.orientation })
+  }
+
+  const finishCut = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = cutDragRef.current
+    cutDragRef.current = null
+    setCutPreview(null)
+    try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+    if (!d || !d.moved) return
+    const s = useStore.getState()
+    const cab = s.project?.cabinets.find((c) => c.id === d.cabinetId)
+    if (!cab) return
+    const cur = pointerToLocal(e.clientX, e.clientY, cab)
+    if (!cur) return
+    const step = s.project?.settings.snap ?? 0
+    const snapped = buildSnappedCut(cab, d.startLocal, cur, step)
+    if (Math.abs(snapped.span[1] - snapped.span[0]) < 10) return
+    const onlyPanelId = s.selectScope === 'part' && s.selection?.kind === 'panel' ? s.selection.id : undefined
+    s.cutAt(cab.id, {
+      plane: 'front', orientation: snapped.orientation, coord: snapped.coord, span: snapped.span, snap: step,
+    }, onlyPanelId)
+  }
+
+  const helpText = tool === 'cut'
+    ? '切割：按住划直线（自动吸附水平 / 竖直），松开把板件一分为二'
+    : tool === 'add'
+      ? `加板：点柜体内部加${addKind === 'shelf' ? '层板' : '竖隔板'}（顶部可切换）`
+      : tool === 'openclose'
+        ? '开合：点门板 / 抽屉切换打开与关闭（双击也可切换）'
+        : tool === 'move' || tool === 'rotate'
+          ? `左键旋转 · 滚轮缩放 · 右键平移 · 当前：${tool === 'move' ? '拖动移动部件/柜体' : '拖动旋转'}`
+          : selectScope === 'whole'
+            ? '选择整体：点柜体选中整柜，拖蓝色手柄调尺寸；在空白 / 边缘滑动旋转视角'
+            : '选择组件：点板件选中，拖蓝色手柄调尺寸；在空白 / 边缘滑动旋转视角'
+
   return (
-    <div className="viewport-inner">
+    <div className="viewport-inner" ref={wrapRef}>
       <Canvas shadows dpr={[1, 2]} camera={{ position: [4.4, 3.1, 5.8], fov: 45, near: 0.01, far: 200 }}
         gl={{ antialias: true, preserveDrawingBuffer: true }}>
-        <Scene />
+        <Scene cameraRef={cameraRef} />
       </Canvas>
       <div className="viewport-badge">3D 实时视图</div>
-      <div className="viewport-help">左键旋转 · 滚轮缩放 · 右键平移 · 点击选择零件 / 文字说明</div>
+      <div className="viewport-help">{helpText}</div>
+      {tool === 'cut' && (
+        <div className="cut-overlay"
+          onPointerDown={onCutDown} onPointerMove={onCutMove} onPointerUp={finishCut} onPointerCancel={finishCut}>
+          {cutPreview && (
+            <svg className="cut-overlay-svg">
+              <line x1={cutPreview.x1} y1={cutPreview.y1} x2={cutPreview.x2} y2={cutPreview.y2} />
+              <circle cx={cutPreview.x1} cy={cutPreview.y1} r={6} />
+              <circle cx={cutPreview.x2} cy={cutPreview.y2} r={6} />
+              <text x={(cutPreview.x1 + cutPreview.x2) / 2 + 10} y={(cutPreview.y1 + cutPreview.y2) / 2 - 10}>
+                {cutPreview.orientation === 'horizontal' ? '自动水平直线切割' : '自动竖直直线切割'}
+              </text>
+            </svg>
+          )}
+          {!cutPreview && <div className="cut-overlay-hint">在柜体上按住划一条直线：自动吸附水平 / 竖直，松开即切割板件</div>}
+        </div>
+      )}
     </div>
   )
 }

@@ -172,14 +172,16 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
   const keepPanel = (p: Panel): Panel => {
     const old = oldPanels.get(p.id)
     if (!old) return p
+    const keep = old.locked || old.customized
     return {
       ...p,
       materialId: old.materialId ?? p.materialId,
       visible: old.visible,
       locked: old.locked,
-      rotation: old.locked ? old.rotation : p.rotation,
-      size: old.locked ? old.size : p.size,
-      position: old.locked ? old.position : p.position,
+      customized: old.customized,
+      rotation: keep ? old.rotation : p.rotation,
+      size: keep ? old.size : p.size,
+      position: keep ? old.position : p.position,
     }
   }
   const keepDoor = (d: Door): Door => {
@@ -191,6 +193,10 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
       visible: old.visible,
       isOpen: old.isOpen,
       openAngle: old.openAngle,
+      customized: old.customized,
+      size: old.customized ? old.size : d.size,
+      position: old.customized ? old.position : d.position,
+      rotation: old.customized ? old.rotation : d.rotation,
     }
   }
   const keepDrawer = (d: Drawer): Drawer => {
@@ -201,6 +207,9 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
       materialId: old.materialId ?? d.materialId,
       visible: old.visible,
       extension: old.extension,
+      customized: old.customized,
+      size: old.customized ? old.size : d.size,
+      position: old.customized ? old.position : d.position,
     }
   }
   const keepHardware = (h: Hardware): Hardware => {
@@ -470,11 +479,16 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
 
   // 用户手动删除过的自动生成部件不再重新生成（除非重置结构或删除记录被清空）
   const removed = new Set(cabinet.removedIds ?? [])
+  // 手动添加/切割产生的板件（id 不以柜体 id 开头）不参与规则重建，始终保留
+  const manualPanels = cabinet.panels.filter((p) => !p.id.startsWith(`${prefix}-`))
 
   return {
     ...cabinet,
     outline,
-    panels: panels.map(keepPanel).filter((p) => !removed.has(p.id)),
+    panels: [
+      ...panels.map(keepPanel).filter((p) => !removed.has(p.id)),
+      ...manualPanels.filter((p) => !removed.has(p.id)),
+    ],
     doors: doors.map(keepDoor).filter((d) => !removed.has(d.id)),
     drawers: drawers.map(keepDrawer).filter((d) => !removed.has(d.id)),
     hardware: [...manualHardware, ...structureHardware].filter((h) => !removed.has(h.id)),

@@ -1,17 +1,19 @@
 import {
   ArrowLeft, Save, Undo2, Redo2, Copy, Trash2, Move3d, Rotate3d, Ruler,
   Download, Box, Home, Eye, EyeOff, Grid3x3, MessageSquarePlus,
+  MousePointer2, DoorOpen, Scissors, LayoutGrid,
 } from 'lucide-react'
-import { useStore } from '../store/useStore'
+import { deleteCurrentTarget, useStore } from '../store/useStore'
 
 export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: () => void }) {
   const project = useStore((s) => s.project)
   const saving = useStore((s) => s.saving)
   const tool = useStore((s) => s.tool)
+  const addKind = useStore((s) => s.addKind)
   const showDoors = useStore((s) => s.showDoors)
   const measuring = useStore((s) => s.measuring)
   const selectedCabinetId = useStore((s) => s.selectedCabinetId)
-  const { newProject, saveNow, undo, redo, duplicateCabinet, openDeleteDialog, setTool, toggleDoors, toggleMeasuring, renameProject, addAnnotation } = useStore()
+  const { newProject, saveNow, undo, redo, duplicateCabinet, setTool, setAddKind, toggleDoors, toggleMeasuring, renameProject, addAnnotation } = useStore()
 
   const onAddNote = () => {
     const cabinetId = selectedCabinetId ?? project?.cabinets[0]?.id
@@ -24,7 +26,7 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
   }
 
   const onDelete = () => {
-    openDeleteDialog()
+    deleteCurrentTarget()
   }
 
   return (
@@ -37,16 +39,26 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
         <span className="save-state">{saving ? '保存中…' : '已自动保存'}</span>
       </div>
       <div className="toolbar-center">
-        <button className="tool-btn" onClick={() => newProject()} title="新建工程"><FilePlusIcon /> 新建</button>
-        <button className="tool-btn" onClick={saveNow} title="保存工程"><Save size={16} /> 保存</button>
+        <button className="tool-btn" onClick={() => newProject()} title="新建工程"><FilePlusIcon /> <span className="tool-label optional">新建</span></button>
+        <button className="tool-btn" onClick={saveNow} title="保存工程"><Save size={16} /> <span className="tool-label optional">保存</span></button>
         <button className="icon-btn" onClick={undo} title="撤销"><Undo2 size={17} /></button>
         <button className="icon-btn" onClick={redo} title="恢复"><Redo2 size={17} /></button>
         <div className="toolbar-divider" />
-        <button className="tool-btn" onClick={() => selectedCabinetId && duplicateCabinet(selectedCabinetId)} title="复制柜体"><Copy size={16} /> 复制</button>
+        <button className="tool-btn" onClick={() => selectedCabinetId && duplicateCabinet(selectedCabinetId)} title="复制柜体"><Copy size={16} /> <span className="tool-label optional">复制</span></button>
         <button className="tool-btn danger" onClick={onDelete} title="删除"><Trash2 size={16} /> 删除</button>
         <div className="toolbar-divider" />
-        <button className={`tool-btn ${tool === 'move' ? 'active' : ''}`} onClick={() => setTool(tool === 'move' ? 'select' : 'move')}><Move3d size={16} /> 移动</button>
-        <button className={`tool-btn ${tool === 'rotate' ? 'active' : ''}`} onClick={() => setTool(tool === 'rotate' ? 'select' : 'rotate')}><Rotate3d size={16} /> 旋转</button>
+        <button className={`tool-btn ${tool === 'select' ? 'active' : ''}`} onClick={() => setTool('select')} title="点选：点板件/柜体选择，点中板件后可拖手柄调尺寸"><MousePointer2 size={16} /> 选择</button>
+        <button className={`tool-btn ${tool === 'move' ? 'active' : ''}`} onClick={() => setTool(tool === 'move' ? 'select' : 'move')} title="移动"><Move3d size={16} /> 移动</button>
+        <button className={`tool-btn ${tool === 'rotate' ? 'active' : ''}`} onClick={() => setTool(tool === 'rotate' ? 'select' : 'rotate')} title="旋转"><Rotate3d size={16} /> 旋转</button>
+        <button className={`tool-btn ${tool === 'openclose' ? 'active' : ''}`} onClick={() => setTool(tool === 'openclose' ? 'select' : 'openclose')} title="开合：点门板/抽屉切换打开与关闭"><DoorOpen size={16} /> 开合</button>
+        <button className={`tool-btn ${tool === 'add' ? 'active' : ''}`} onClick={() => setTool(tool === 'add' ? 'select' : 'add')} title="加板：在柜体内部点按加层板或竖隔板"><LayoutGrid size={16} /> 加板</button>
+        {tool === 'add' && (
+          <div className="tool-options" role="group" aria-label="加板类型">
+            <button type="button" data-add-kind="shelf" className={addKind === 'shelf' ? 'active' : ''} onClick={() => setAddKind('shelf')}>层板</button>
+            <button type="button" data-add-kind="divider" className={addKind === 'divider' ? 'active' : ''} onClick={() => setAddKind('divider')}>隔板</button>
+          </div>
+        )}
+        <button className={`tool-btn ${tool === 'cut' ? 'active' : ''}`} onClick={() => setTool(tool === 'cut' ? 'select' : 'cut')} title="切割：在柜体上划直线（自动水平/垂直），把板件一分为二"><Scissors size={16} /> 切割</button>
         <button className="tool-btn" onClick={onAddNote} title="添加文字说明"><MessageSquarePlus size={16} /> 标注</button>
         <button className={`icon-btn ${measuring ? 'active' : ''}`} onClick={toggleMeasuring} title="测量"><Ruler size={17} /></button>
         <button className={`icon-btn ${showDoors ? 'active' : ''}`} onClick={toggleDoors} title={showDoors ? '隐藏门板' : '显示门板'}>{showDoors ? <Eye size={17} /> : <EyeOff size={17} />}</button>

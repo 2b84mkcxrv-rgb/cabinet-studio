@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import { Box, Layers, Eye, Grid2X2, Ruler, Settings2, PanelLeft, PanelRight } from 'lucide-react'
+import { Box, Layers, Eye, Grid2X2, Ruler, Settings2, PanelLeft, PanelRight, Layers3 } from 'lucide-react'
 import type { ViewMode } from '../types'
-import { useStore } from '../store/useStore'
+import { deleteCurrentTarget, useStore } from '../store/useStore'
 import { Toolbar } from './Toolbar'
 import { LibraryPanel } from './LibraryPanel'
 import { PropertiesPanel } from './PropertiesPanel'
@@ -27,6 +27,8 @@ export function Editor({ onHome }: { onHome: () => void }) {
   const toast = useStore((s) => s.toast)
   const deleteOpen = useStore((s) => s.deleteOpen)
   const closeDeleteDialog = useStore((s) => s.closeDeleteDialog)
+  const selectScope = useStore((s) => s.selectScope)
+  const setSelectScope = useStore((s) => s.setSelectScope)
   const [exportOpen, setExportOpen] = useState(false)
   const [aiOpen, setAIOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -50,20 +52,9 @@ export function Editor({ onHome }: { onHome: () => void }) {
       if (mod && (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey))) { e.preventDefault(); s.redo(); return }
       if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); if (s.selectedCabinetId) s.duplicateCabinet(s.selectedCabinetId); return }
       if (typing) return
-      if ((e.key === 'Delete' || e.key === 'Backspace')) {
-        const sel = s.selection
-        if (sel) {
-          e.preventDefault()
-          const c = s.project?.cabinets.find((x) => x.id === s.selectedCabinetId)
-          if (!c) return
-          if (sel.kind === 'panel') c.panels.filter((p) => p.id === sel.id).forEach((p) => s.removePanel(c.id, p.id))
-          else if (sel.kind === 'hardware') s.removeHardware(c.id, sel.id)
-          else if (sel.kind === 'door') s.updateDoor(c.id, sel.id, { visible: false })
-          else if (sel.kind === 'drawer') s.updateDrawer(c.id, sel.id, { visible: false })
-          else if (sel.kind === 'annotation') s.removeAnnotation(c.id, sel.id)
-        } else {
-          s.openDeleteDialog()
-        }
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault()
+        deleteCurrentTarget()
       }
     }
     window.addEventListener('keydown', onKey)
@@ -87,6 +78,11 @@ export function Editor({ onHome }: { onHome: () => void }) {
               return <button key={v.id} className={view === v.id ? 'active' : ''} onClick={() => setView(v.id)}><Icon size={14} /> {v.name}</button>
             })}
             <div className="view-tabs-spacer" />
+            <div className="scope-switch" role="group" aria-label="选择目标">
+              <span className="scope-label"><Layers3 size={13} /> 选择</span>
+              <button type="button" data-scope="part" className={selectScope === 'part' ? 'active' : ''} aria-pressed={selectScope === 'part'} onClick={() => setSelectScope('part')}>组件</button>
+              <button type="button" data-scope="whole" className={selectScope === 'whole' ? 'active' : ''} aria-pressed={selectScope === 'whole'} onClick={() => setSelectScope('whole')}>整体</button>
+            </div>
             <div className="mobile-panel-btns">
               <button className="view-tab-action" onClick={() => { setMobileLibrary(!mobileLibrary); setMobileProperties(false) }}><PanelLeft size={15} /></button>
               <button className="view-tab-action" onClick={() => { setMobileProperties(!mobileProperties); setMobileLibrary(false) }}><PanelRight size={15} /></button>

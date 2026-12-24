@@ -1,17 +1,86 @@
-import { useMemo, useRef } from 'react'
-import type { Annotation, Cabinet, Panel, Vec3, ViewMode } from '../types'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Annotation, Cabinet, Door, Panel, Vec2, Vec3, ViewMode } from '../types'
 import { outlineBounds } from '../engine/geometry'
 import { annotationText, charWidthEm, resolveAnnotation, wrapAnnotationText } from '../engine/annotations'
+import { resizeBox, resizeCabinetBox } from '../engine/edit'
+import type { CutSpec } from '../engine/cut'
 import { findMaterial } from '../data/materials'
 import { useStore } from '../store/useStore'
 
 interface Props { view: Exclude<ViewMode, '3d'> }
+type View2DId = Exclude<ViewMode, '3d'>
+
+const PAD = 40
+const HANDLE = 28
 
 const KIND_COLOR: Record<string, string> = {
   leftSide: '#d9b98c', rightSide: '#d9b98c', top: '#c9a878', bottom: '#c9a878',
   back: '#b8a68c', fixedShelf: '#e0c9a4', adjustableShelf: '#e8d6b4', divider: '#d0b38b',
   door: '#9fb6c9', drawerFront: '#a8bccb', drawerSide: '#d9c4a4', drawerBottom: '#e3d1b2',
   toeKick: '#8a8f96', filler: '#cfcfcf', edgePanel: '#d9b98c',
+}
+
+interface AxisView {
+  hAxis: 0 | 2
+  vAxis: 1 | 2
+  /** 屏幕上方（top）手柄在本地下/上方向的 sign：正视/侧视 top 为 +1，俯视 top 为 -1（z 减小） */
+  vTopSign: 1 | -1
+}
+
+function axisView(view: View2DId): AxisView {
+  if (view === 'side') return { hAxis: 2, vAxis: 1, vTopSign: 1 }
+  if (view === 'top') return { hAxis: 0, vAxis: 2, vTopSign: -1 }
+  return { hAxis: 0, vAxis: 1, vTopSign: 1 }
+}
+
+type DragState =
+  | {
+      type: 'part'
+      cabinetId: string
+      kind: 'panel' | 'door'
+      id: string
+      axis: 0 | 1 | 2
+      sign: 1 | -1
+      view: View2DId
+      bounds: { minX: number; minY: number }
+      startMm: [number, number]
+      startClientX: number
+      startClientY: number
+      size: Vec3
+      position: Vec3
+      moved: boolean
+    }
+  | {
+      type: 'cabinet'
+      cabinetId: string
+      axis: 0 | 1 | 2
+      sign: 1 | -1
+      view: View2DId
+      bounds: { minX: number; minY: number }
+      startMm: [number, number]
+      startClientX: number
+      startClientY: number
+      width: number
+      height: number
+      depth: number
+      position: Vec3
+      moved: boolean
+    }
+  | {
+      type: 'cut'
+      cabinetId: string
+      view: View2DId
+      bounds: { minX: number; minY: number }
+      startMm: [number, number]
+      startClientX: number
+      startClientY: number
+    }
+
+interface PreviewLine { x1: number; y1: number; x2: number; y2: number }
+
+function snapMm(value: number, step: number): number {
+  if (!step || step <= 0) return value
+  return Math.round(value / step) * step
 }
 
 function Dim({ x1, y1, x2, y2, label, vertical = false, fs = 36 }: {
@@ -41,16 +110,40 @@ function panelRect(p: Panel, view: 'front' | 'side' | 'top', cabinet: Cabinet) {
   return { x: px - p.size[0] / 2, y: pz - p.size[2] / 2, w: p.size[0], h: p.size[2] }
 }
 
+function panelRectFor(p: Panel, view: View2DId, cabinet: Cabinet) {
+  if (view === 'structure') return panelRect(p, 'front', cabinet)
+  if (view === 'outline') return panelRect(p, 'top', cabinet)
+  return panelRect(p, view, cabinet)
+}
+
+function doorRect(d: Door, view: View2DId, cabinet: Cabinet) {
+  const v = view === 'structure' ? 'front' : view === 'outline' ? 'top' : view
+  const w = v === 'side' ? d.size[2] : d.size[0]
+  const x = v === 'side' ? d.position[2] - w / 2 : d.position[0] - w / 2
+  const y = cabinet.height - (d.position[1] + d.size[1] / 2)
+  return { x, y, w, h: d.size[1] }
+}
+
 export function View2D({ view }: Props) {
   const project = useStore((s) => s.project)
   const selectedCabinetId = useStore((s) => s.selectedCabinetId)
   const selection = useStore((s) => s.selection)
+  const selectScope = useStore((s) => s.selectScope)
+  const tool = useStore((s) => s.tool)
+  const addKind = useStore((s) => s.addKind)
+  const showDoors = useStore((s) => s.showDoors)
   const selectCabinet = useStore((s) => s.selectCabinet)
   const selectPart = useStore((s) => s.selectPart)
   const updateCabinet = useStore((s) => s.updateCabinet)
+  const toggleDoor = useStore((s) => s.toggleDoor)
+  const toggleDrawer = useStore((s) => s.toggleDrawer)
+  const addBoardAt = useStore((s) => s.addBoardAt)
+  const cutAt = useStore((s) => s.cutAt)
   const settings = project?.settings
   const svgRef = useRef<SVGSVGElement>(null)
   const dragVertex = useRef<number | null>(null)
+  const dragRef = useRef<DragState | null>(null)
+  const [cutPreview, setCutPreview] = useState<PreviewLine | null>(null)
 
   const bounds = useMemo(() => {
     if (!project || project.cabinets.length === 0) return { minX: -200, minY: -200, maxX: 2000, maxY: 2600 }
@@ -77,34 +170,289 @@ export function View2D({ view }: Props) {
     }
     return { minX, minY, maxX, maxY }
   }, [project, view])
+  const boundsRef = useRef(bounds)
+  boundsRef.current = bounds
+  const viewRef = useRef(view)
+  viewRef.current = view
 
   const W = Math.max(400, bounds.maxX - bounds.minX)
   const H = Math.max(400, bounds.maxY - bounds.minY)
-  const pad = 40
-  const toSvg = (x: number, y: number) => [x - bounds.minX + pad, y - bounds.minY + pad] as const
+  const toSvg = (x: number, y: number) => [x - bounds.minX + PAD, y - bounds.minY + PAD] as const
   // 图纸内文字 / 标注统一按图幅缩放，避免在毫米坐标系里过小看不清
   const fs = Math.min(64, Math.max(26, Math.max(W, H) / 55))
 
+  /** 把浏览器指针位置换算为图纸毫米坐标 */
+  const clientToMm = (clientX: number, clientY: number, b: { minX: number; minY: number }): [number, number] => {
+    const svg = svgRef.current
+    if (!svg) return [0, 0]
+    const ctm = svg.getScreenCTM()
+    if (ctm) {
+      const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse())
+      return [p.x + b.minX - PAD, p.y + b.minY - PAD]
+    }
+    const rect = svg.getBoundingClientRect()
+    const scale = Math.max(W + PAD * 2, H + PAD * 2) / Math.max(rect.width, rect.height)
+    return [(clientX - rect.left) * scale + b.minX - PAD, (clientY - rect.top) * scale + b.minY - PAD]
+  }
+  const clientToMmRef = useRef(clientToMm)
+  clientToMmRef.current = clientToMm
+
+  // 全局拖动监听：缩放手柄拖动 & 切割划直线（使用 Pointer Events，兼容手写笔/手指/鼠标）
+  useEffect(() => {
+    const localDelta = (d: Extract<DragState, { type: 'part' | 'cabinet' }>, mm: [number, number]) => {
+      const dx = mm[0] - d.startMm[0]
+      const dy = mm[1] - d.startMm[1]
+      let dxL = 0, dyL = 0, dzL = 0
+      if (d.view === 'side') { dzL = dx; dyL = -dy }
+      else if (d.view === 'top') { dxL = dx; dzL = dy }
+      else { dxL = dx; dyL = -dy }
+      return d.axis === 0 ? dxL : d.axis === 1 ? dyL : dzL
+    }
+
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current
+      if (!d) return
+      const mm = clientToMmRef.current(e.clientX, e.clientY, d.bounds)
+      if (d.type === 'cut') {
+        const step = useStore.getState().project?.settings.snap ?? 0
+        const dx = mm[0] - d.startMm[0]
+        const dy = mm[1] - d.startMm[1]
+        if (Math.abs(dx) >= Math.abs(dy)) {
+          const y = snapMm((d.startMm[1] + mm[1]) / 2, step)
+          setCutPreview({ x1: d.startMm[0], y1: y, x2: mm[0], y2: y })
+        } else {
+          const x = snapMm((d.startMm[0] + mm[0]) / 2, step)
+          setCutPreview({ x1: x, y1: d.startMm[1], x2: x, y2: mm[1] })
+        }
+        return
+      }
+      const dist = Math.abs(e.clientX - d.startClientX) + Math.abs(e.clientY - d.startClientY)
+      if (!d.moved) {
+        if (dist < 3) return
+        d.moved = true
+        useStore.getState().beginDrag()
+      }
+      const step = useStore.getState().project?.settings.snap ?? 1
+      if (d.type === 'part') {
+        const delta = localDelta(d, mm)
+        const res = resizeBox(d.size, d.position, d.axis, d.sign, delta, 10, step)
+        useStore.getState().liveUpdatePartSize(d.cabinetId, d.kind, d.id, { size: res.size, position: res.position })
+      } else {
+        const delta = localDelta(d, mm)
+        const res = resizeCabinetBox({ width: d.width, height: d.height, depth: d.depth, position: d.position }, d.axis, d.sign, delta, 100, step)
+        useStore.getState().liveResizeCabinet(d.cabinetId, { width: res.width, height: res.height, depth: res.depth, position: res.position })
+      }
+    }
+
+    const onUp = (e: PointerEvent) => {
+      const d = dragRef.current
+      dragRef.current = null
+      setCutPreview(null)
+      if (!d) return
+      if (d.type === 'cut') {
+        const mm = clientToMmRef.current(e.clientX, e.clientY, d.bounds)
+        const s = useStore.getState()
+        const cab = s.project?.cabinets.find((c) => c.id === d.cabinetId)
+        if (!cab) return
+        if (Math.hypot(mm[0] - d.startMm[0], mm[1] - d.startMm[1]) < 12) return
+        const step = s.project?.settings.snap ?? 0
+        const dx = mm[0] - d.startMm[0]
+        const dy = mm[1] - d.startMm[1]
+        // 自动吸附为水平 / 竖直直线
+        let spec: CutSpec
+        if (d.view === 'top') {
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            const z = snapMm((d.startMm[1] + mm[1]) / 2, step)
+            spec = { plane: 'top', orientation: 'horizontal', coord: z - cab.position[2], span: [d.startMm[0] - cab.position[0], mm[0] - cab.position[0]] }
+          } else {
+            const x = snapMm((d.startMm[0] + mm[0]) / 2, step)
+            spec = { plane: 'top', orientation: 'vertical', coord: x - cab.position[0], span: [d.startMm[1] - cab.position[2], mm[1] - cab.position[2]] }
+          }
+        } else if (d.view === 'side') {
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            const ySvg = snapMm((d.startMm[1] + mm[1]) / 2, step)
+            spec = { plane: 'side', orientation: 'horizontal', coord: cab.position[1] + cab.height - ySvg, span: [d.startMm[0] - cab.position[2], mm[0] - cab.position[2]] }
+          } else {
+            const xSvg = snapMm((d.startMm[0] + mm[0]) / 2, step)
+            spec = {
+              plane: 'side', orientation: 'vertical', coord: xSvg - cab.position[2],
+              span: [cab.position[1] + cab.height - d.startMm[1], cab.position[1] + cab.height - mm[1]],
+            }
+          }
+        } else {
+          if (Math.abs(dx) >= Math.abs(dy)) {
+            const ySvg = snapMm((d.startMm[1] + mm[1]) / 2, step)
+            spec = { plane: 'front', orientation: 'horizontal', coord: cab.position[1] + cab.height - ySvg, span: [d.startMm[0] - cab.position[0], mm[0] - cab.position[0]] }
+          } else {
+            const xSvg = snapMm((d.startMm[0] + mm[0]) / 2, step)
+            spec = {
+              plane: 'front', orientation: 'vertical', coord: xSvg - cab.position[0],
+              span: [cab.position[1] + cab.height - d.startMm[1], cab.position[1] + cab.height - mm[1]],
+            }
+          }
+        }
+        const onlyPanelId = s.selectScope === 'part' && s.selection?.kind === 'panel' ? s.selection.id : undefined
+        s.cutAt(cab.id, spec, onlyPanelId)
+        return
+      }
+      if (d.moved) useStore.getState().commitDrag()
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+    return () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+  }, [])
+
+  if (!project) return null
+  const grid = settings?.gridVisible !== false ? 50 : 0
+  // 缩放手柄统一放到最上层渲染，避免被后绘制的背板 / 层板 / 门板遮住导致手写笔点不到
+  const overlayHandles: React.ReactNode[] = []
+
   const onVertexMove = (c: Cabinet, index: number, e: React.PointerEvent<SVGCircleElement>) => {
     if (!svgRef.current) return
-    const rect = svgRef.current.getBoundingClientRect()
-    const scale = Math.max(W + pad * 2, H + pad * 2) / Math.max(rect.width, rect.height)
-    const sx = (e.clientX - rect.left) * scale
-    const sy = (e.clientY - rect.top) * scale
-    const x = sx + bounds.minX - pad
-    const z = sy + bounds.minY - pad
-    const next = c.outline.map((p, i) => (i === index ? ([Math.max(0, x), Math.max(0, z)] as [number, number]) : p))
+    const [x, z] = clientToMm(e.clientX, e.clientY, bounds)
+    const next = c.outline.map((p, i) => (i === index ? ([Math.max(0, x - c.position[0]), Math.max(0, z - c.position[2])] as [number, number]) : p))
     updateCabinet(c.id, { outline: next, shape: 'custom' })
     dragVertex.current = index
   }
 
-  if (!project) return null
-  const grid = settings?.gridVisible !== false ? 50 : 0
+  const dragStartPart = (
+    e: React.PointerEvent<SVGElement>, cabinet: Cabinet, kind: 'panel' | 'door', id: string,
+    size: Vec3, position: Vec3, axis: 0 | 1 | 2, sign: 1 | -1,
+  ) => {
+    e.stopPropagation()
+    e.preventDefault()
+    dragRef.current = {
+      type: 'part', cabinetId: cabinet.id, kind, id, axis, sign, view,
+      bounds: { minX: bounds.minX, minY: bounds.minY },
+      startMm: clientToMm(e.clientX, e.clientY, bounds), startClientX: e.clientX, startClientY: e.clientY,
+      size: [...size] as Vec3, position: [...position] as Vec3, moved: false,
+    }
+  }
+
+  const dragStartCabinet = (e: React.PointerEvent<SVGElement>, cabinet: Cabinet, axis: 0 | 1 | 2, sign: 1 | -1) => {
+    e.stopPropagation()
+    e.preventDefault()
+    dragRef.current = {
+      type: 'cabinet', cabinetId: cabinet.id, axis, sign, view,
+      bounds: { minX: bounds.minX, minY: bounds.minY },
+      startMm: clientToMm(e.clientX, e.clientY, bounds), startClientX: e.clientX, startClientY: e.clientY,
+      width: cabinet.width, height: cabinet.height, depth: cabinet.depth, position: [...cabinet.position] as Vec3, moved: false,
+    }
+  }
+
+  const startCut = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (tool !== 'cut') return
+    const target = selectedCabinetId ?? project.cabinets[0]?.id
+    if (!target) return
+    e.stopPropagation()
+    e.preventDefault()
+    dragRef.current = {
+      type: 'cut', cabinetId: target, view,
+      bounds: { minX: bounds.minX, minY: bounds.minY },
+      startMm: clientToMm(e.clientX, e.clientY, bounds), startClientX: e.clientX, startClientY: e.clientY,
+    }
+  }
+
+  const handleAddClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (tool !== 'add') return
+    const cab = project.cabinets.find((c) => c.id === selectedCabinetId) ?? project.cabinets[0]
+    if (!cab) return
+    e.stopPropagation()
+    e.preventDefault()
+    const [mmX, mmY] = clientToMm(e.clientX, e.clientY, bounds)
+    if (view === 'front' || view === 'structure') {
+      addBoardAt(cab.id, addKind, { x: mmX - cab.position[0], y: cab.position[1] + cab.height - mmY })
+    } else if (view === 'side') {
+      addBoardAt(cab.id, addKind, { y: cab.position[1] + cab.height - mmY })
+    } else if (view === 'top') {
+      addBoardAt(cab.id, addKind, { x: mmX - cab.position[0] })
+    }
+  }
+
+  /** 选择目标统一入口：开合工具切开关，整体模式选柜体，组件模式选部件 */
+  const pickPart = (c: Cabinet, e: React.MouseEvent, kind: 'panel' | 'door' | 'hardware' | 'drawer', id: string) => {
+    e.stopPropagation()
+    if (tool === 'openclose') {
+      if (kind === 'door') toggleDoor(c.id, id)
+      else if (kind === 'drawer') toggleDrawer(c.id, id)
+      return
+    }
+    selectCabinet(c.id)
+    if (selectScope === 'whole') {
+      selectPart(null)
+      return
+    }
+    selectPart({ kind, id })
+  }
+
+  /** 渲染缩放手柄（手写笔可拖）：四边中点 */
+  // 手柄按图纸字号放大，保证在平板/手机上用手写笔也容易点中
+  const handleSize = Math.max(HANDLE, fs * 0.95)
+  const partHandles = (c: Cabinet, kind: 'panel' | 'door', id: string, size: Vec3, position: Vec3, rect: { x: number; y: number; w: number; h: number }) => {
+    if (tool !== 'select' || selectScope !== 'part' || view === 'outline') return null
+    const av = axisView(view)
+    const midX = rect.x + rect.w / 2
+    const midY = rect.y + rect.h / 2
+    // 手柄落在板件/柜体边界外侧，薄板（如 18mm 侧板）的左右手柄也不会互相遮挡
+    const off = handleSize * 0.48
+    const items = [
+      { key: 'left', cx: rect.x - off, cy: midY, axis: av.hAxis, sign: -1 as const },
+      { key: 'right', cx: rect.x + rect.w + off, cy: midY, axis: av.hAxis, sign: 1 as const },
+      { key: 'top', cx: midX, cy: rect.y - off, axis: av.vAxis, sign: av.vTopSign },
+      { key: 'bottom', cx: midX, cy: rect.y + rect.h + off, axis: av.vAxis, sign: (av.vTopSign === 1 ? -1 : 1) as 1 | -1 },
+    ]
+    return (
+      <g className="resize-handles">
+        {items.map((h) => (
+          <rect key={h.key} className="resize-handle" data-resize-target={kind} data-resize-id={id}
+            data-resize-axis={h.axis} data-resize-sign={h.sign}
+            x={h.cx - handleSize / 2} y={h.cy - handleSize / 2} width={handleSize} height={handleSize} rx={handleSize * 0.22}
+            onPointerDown={(e) => dragStartPart(e, c, kind, id, size, position, h.axis, h.sign)} />
+        ))}
+      </g>
+    )
+  }
+
+  const cabinetHandles = (c: Cabinet, rect: { x: number; y: number; w: number; h: number }) => {
+    if (tool !== 'select' || selectScope !== 'whole' || view === 'outline') return null
+    const av = axisView(view)
+    const midX = rect.x + rect.w / 2
+    const midY = rect.y + rect.h / 2
+    const off = handleSize * 0.48
+    const items = [
+      { key: 'left', cx: rect.x - off, cy: midY, axis: av.hAxis, sign: -1 as const },
+      { key: 'right', cx: rect.x + rect.w + off, cy: midY, axis: av.hAxis, sign: 1 as const },
+      { key: 'top', cx: midX, cy: rect.y - off, axis: av.vAxis, sign: av.vTopSign },
+      { key: 'bottom', cx: midX, cy: rect.y + rect.h + off, axis: av.vAxis, sign: (av.vTopSign === 1 ? -1 : 1) as 1 | -1 },
+    ]
+    return (
+      <g className="resize-handles">
+        <rect className="cabinet-selected-box" x={rect.x} y={rect.y} width={rect.w} height={rect.h} fill="none" rx={6} />
+        {items.map((h) => (
+          <rect key={h.key} className="resize-handle cabinet" data-resize-target="cabinet" data-resize-id={c.id}
+            data-resize-axis={h.axis} data-resize-sign={h.sign}
+            x={h.cx - handleSize / 2} y={h.cy - handleSize / 2} width={handleSize} height={handleSize} rx={handleSize * 0.22}
+            onPointerDown={(e) => dragStartCabinet(e, c, h.axis, h.sign)} />
+        ))}
+      </g>
+    )
+  }
 
   return (
     <div className="viewport-inner">
-      <svg id="view2d-svg" ref={svgRef} className="view2d-svg" viewBox={`0 0 ${W + pad * 2} ${H + pad * 2}`} preserveAspectRatio="xMidYMid meet"
-        onPointerUp={() => { dragVertex.current = null }}>
+      <svg id="view2d-svg" ref={svgRef} className="view2d-svg" viewBox={`0 0 ${W + PAD * 2} ${H + PAD * 2}`} preserveAspectRatio="xMidYMid meet"
+        onPointerUp={() => { dragVertex.current = null }}
+        onPointerDownCapture={(e) => { if (tool === 'cut') startCut(e) }}
+        onClickCapture={(e) => {
+          if (tool === 'cut') { e.stopPropagation(); e.preventDefault(); return }
+          if (tool === 'add') handleAddClick(e)
+        }}>
         <rect width="100%" height="100%" fill="#f7f8fa" />
         {grid > 0 && (
           <defs>
@@ -118,36 +466,52 @@ export function View2D({ view }: Props) {
         {project.cabinets.map((c) => {
           const [ox, oy] = toSvg(view === 'side' ? c.position[2] : c.position[0], view === 'top' ? c.position[2] : c.position[1])
           const isSelected = selectedCabinetId === c.id
+          const av = axisView(view)
           const drawPart = (p: Panel, key: string) => {
-            const r = panelRect(p, view as 'front' | 'side' | 'top', c)
-            const [x, y] = toSvg(ox + r.x - (view === 'side' ? c.position[2] : c.position[0]) + (view === 'side' ? c.position[2] : c.position[0]) - (view === 'side' ? c.position[2] : c.position[0]), oy + r.y - (view === 'top' ? c.position[2] : c.position[1]))
+            const r = panelRectFor(p, view, c)
             const sxp = (view === 'front' ? c.position[0] : view === 'side' ? c.position[2] : c.position[0])
-            const syp = (view === 'top' ? c.position[2] : c.position[1])
+            const syp = (view === 'top' || view === 'outline' ? c.position[2] : c.position[1])
             const [rx, ry] = toSvg(sxp + r.x, syp + r.y)
             const color = view === 'structure' ? (KIND_COLOR[p.kind] ?? '#ddd') : findMaterial(project.materials, p.materialId).color
             const isSel = selection?.id === p.id
+            const isPartSel = isSel && selection?.kind === 'panel'
+            const drawerId = p.kind === 'drawerFront' ? p.groupId : undefined
             return (
-              <g key={key} onClick={(e) => { e.stopPropagation(); selectCabinet(c.id); selectPart({ kind: 'panel', id: p.id }) }} className="svg-part">
-                <rect x={rx} y={ry} width={r.w} height={r.h} fill={color} stroke={isSel ? '#2f7de1' : '#8b939d'} strokeWidth={isSel ? 2 : 0.7} opacity={p.visible ? 1 : 0.25} />
+              <g key={key} data-part-id={p.id} data-part-kind="panel"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (tool === 'cut' || tool === 'add') return
+                  if (tool === 'openclose') {
+                    if (drawerId) toggleDrawer(c.id, drawerId)
+                    return
+                  }
+                  selectCabinet(c.id)
+                  if (selectScope === 'whole') { selectPart(null); return }
+                  selectPart({ kind: 'panel', id: p.id })
+                }}
+                onDoubleClick={(e) => { if (drawerId) { e.stopPropagation(); toggleDrawer(c.id, drawerId) } }}
+                className="svg-part">
+                <rect x={rx} y={ry} width={r.w} height={r.h} fill={color} stroke={isPartSel ? '#2f7de1' : (tool === 'openclose' && drawerId ? '#2f7de1' : '#8b939d')} strokeWidth={isPartSel ? 2 : (tool === 'openclose' && drawerId ? 1.4 : 0.7)} opacity={p.visible ? 1 : 0.25} />
                 {view === 'structure' && r.w > fs * 7 && r.h > fs * 1.7 && <text x={rx + r.w / 2} y={ry + r.h / 2 + fs * 0.26} textAnchor="middle" fontSize={fs * 0.72} fill="#3a3a3a">{p.name}</text>}
+                {isPartSel && kindSelectable(p) && (overlayHandles.push(<g key={`ph-${p.id}`}>{partHandles(c, 'panel', p.id, p.size, p.position, { x: rx, y: ry, w: r.w, h: r.h })}</g>), null)}
               </g>
             )
           }
           const doorRects = c.doors.map((d, i) => {
-            const sxp = (view === 'front' ? c.position[0] : view === 'side' ? c.position[2] : c.position[0])
+            const r = doorRect(d, view, c)
+            const sxp = (view === 'side' ? c.position[2] : c.position[0])
             const syp = (view === 'top' ? c.position[2] : c.position[1])
-            const w = view === 'side' ? d.size[2] : d.size[0]
-            const x = view === 'side' ? d.position[2] - w / 2 : d.position[0] - w / 2
-            const y = c.height - (d.position[1] + d.size[1] / 2)
-            const [rx, ry] = toSvg(sxp + x, syp + y)
+            const [rx, ry] = toSvg(sxp + r.x, syp + r.y)
             const dm = findMaterial(project.materials, d.materialId)
             // 实心门板不透明显示，保证 2D 颜色与所选颜色一致；玻璃门按材质透明度透出内部结构
             const doorOpacity = dm.opacity < 1 ? Math.max(0.35, dm.opacity + 0.25) : 1
             const isSel = selection?.kind === 'door' && selection.id === d.id
-            return <g key={d.id} onClick={(e) => { e.stopPropagation(); selectCabinet(c.id); selectPart({ kind: 'door', id: d.id }) }}>
-              <rect x={rx} y={ry} width={w} height={d.size[1]} fill={dm.color} stroke={isSel ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88')} strokeWidth={isSel ? 2 : 1} opacity={doorOpacity} />
-              <line x1={rx} y1={ry + d.size[1] / 2} x2={rx + w} y2={ry + d.size[1] / 2} stroke="#7c8794" strokeWidth="0.6" />
-              <text x={rx + w / 2} y={ry + fs * 1.05} textAnchor="middle" fontSize={fs * 0.78} fill="#33506e">门{i + 1}</text>
+            return <g key={d.id} data-door-id={d.id} data-open={d.isOpen ? '1' : '0'} onClick={(e) => pickPart(c, e, 'door', d.id)}
+              onDoubleClick={(e) => { e.stopPropagation(); toggleDoor(c.id, d.id) }}>
+              <rect x={rx} y={ry} width={r.w} height={r.h} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />
+              <line x1={rx} y1={ry + r.h / 2} x2={rx + r.w} y2={ry + r.h / 2} stroke="#7c8794" strokeWidth="0.6" />
+              <text x={rx + r.w / 2} y={ry + fs * 1.05} textAnchor="middle" fontSize={fs * 0.78} fill="#33506e">门{i + 1}{d.isOpen ? ' · 已打开' : ''}</text>
+              {isSel && (overlayHandles.push(<g key={`dh-${d.id}`}>{partHandles(c, 'door', d.id, d.size, d.position, { x: rx, y: ry, w: r.w, h: r.h })}</g>), null)}
             </g>
           })
           const hwRects = c.hardware.map((h) => {
@@ -160,7 +524,7 @@ export function View2D({ view }: Props) {
             const [rx, ry] = toSvg(sxp + x, syp + y)
             const isSel = selection?.id === h.id
             return (
-              <g key={h.id} onClick={(e) => { e.stopPropagation(); selectCabinet(c.id); selectPart({ kind: 'hardware', id: h.id }) }} className="svg-part">
+              <g key={h.id} data-part-id={h.id} data-part-kind="hardware" onClick={(e) => pickPart(c, e, 'hardware', h.id)} className="svg-part">
                 <rect x={rx} y={ry} width={Math.max(6, rw)} height={Math.max(6, rh)} fill="none"
                   stroke={isSel ? '#d9534f' : '#5b6b7b'} strokeWidth={isSel ? 2.2 : 1} strokeDasharray="5 3" opacity={h.visible ? 0.9 : 0.3} />
                 {view === 'structure' && rw > fs * 7 && <text x={rx + fs * 0.28} y={ry + fs * 0.9} fontSize={fs * 0.66} fill="#3f5b74">{h.name}</text>}
@@ -190,7 +554,12 @@ export function View2D({ view }: Props) {
             const showLeader = anchorPt && Math.hypot(anchorPt[0] - lx, anchorPt[1] - ly) > f * 0.9
             return (
               <g key={a.id} className="annotation" data-annotation-id={a.id} style={{ cursor: 'pointer' }}
-                onClick={(e) => { e.stopPropagation(); selectCabinet(c.id); selectPart({ kind: 'annotation', id: a.id }) }}>
+                onClick={(e) => {
+                  e.stopPropagation()
+                  if (tool === 'cut' || tool === 'add') return
+                  if (selectScope === 'whole') { selectCabinet(c.id); selectPart(null); return }
+                  selectCabinet(c.id); selectPart({ kind: 'annotation', id: a.id })
+                }}>
                 {showLeader && anchorPt && (
                   <>
                     <line x1={anchorPt[0]} y1={anchorPt[1]} x2={lx} y2={ly} stroke="#d98a1f" strokeWidth={Math.max(1.5, f * 0.06)} />
@@ -207,6 +576,21 @@ export function View2D({ view }: Props) {
               </g>
             )
           }
+          const cabinetRectSvg = () => {
+            if (view === 'top') {
+              const [rx, ry] = toSvg(c.position[0], c.position[2])
+              return { x: rx, y: ry, w: c.width, h: c.depth }
+            }
+            if (view === 'side') {
+              const [rx, ry] = toSvg(c.position[2], c.position[1])
+              return { x: rx, y: ry, w: c.depth, h: c.height }
+            }
+            const [rx, ry] = toSvg(c.position[0], c.position[1])
+            return { x: rx, y: ry, w: c.width, h: c.height }
+          }
+          const selectedPanel = undefined
+          const selectedDoor = undefined
+          void selectedPanel; void selectedDoor; void av
           return (
             <g key={c.id} onClick={() => selectCabinet(c.id)}>
               {c.panels.filter((p) => view !== 'top' || p.extrudeAxis === 'y' || p.kind === 'bottom' || p.kind === 'top').map((p, i) => drawPart(p, p.id + i))}
@@ -222,8 +606,9 @@ export function View2D({ view }: Props) {
                   })}
                 </g>
               )}
-              {view !== 'top' && view !== 'outline' && doorRects}
+              {view !== 'top' && view !== 'outline' && showDoors && doorRects}
               {view !== 'outline' && hwRects}
+              {selectScope === 'whole' && isSelected && view !== 'outline' && (overlayHandles.push(<g key={`ch-${c.id}`}>{cabinetHandles(c, cabinetRectSvg())}</g>), null)}
               {isSelected && settings?.dimensionsVisible !== false && view === 'front' && (
                 <g>
                   <Dim fs={fs} x1={ox} y1={oy + c.height + fs * 0.6} x2={ox + c.width} y2={oy + c.height + fs * 0.6} label={`${c.width} mm`} />
@@ -240,9 +625,33 @@ export function View2D({ view }: Props) {
             </g>
           )
         })}
+        {overlayHandles}
+        {cutPreview && (() => {
+          const [x1, y1] = toSvg(cutPreview.x1, cutPreview.y1)
+          const [x2, y2] = toSvg(cutPreview.x2, cutPreview.y2)
+          return (
+            <g className="cut-preview" pointerEvents="none">
+              <line x1={x1} y1={y1} x2={x2} y2={y2} className="cut-preview-line" />
+              <circle cx={x1} cy={y1} r={8} className="cut-preview-dot" />
+              <circle cx={x2} cy={y2} r={8} className="cut-preview-dot" />
+            </g>
+          )
+        })()}
       </svg>
       <div className="viewport-badge light">2D {view === 'front' ? '正视图' : view === 'side' ? '侧视图' : view === 'top' ? '俯视图' : view === 'structure' ? '内部结构图' : '柜体轮廓图'}</div>
-      <div className="viewport-help light">点击选择零件或文字说明{view === 'outline' ? ' · 拖动蓝色节点修改轮廓' : ''}</div>
+      <div className="viewport-help light">
+        {tool === 'cut'
+          ? `切割：按住滑动划直线（自动吸附${view === 'top' ? '水平 / 垂直' : '水平 / 竖直'}），松开即把穿过的板件一分为二`
+          : tool === 'add'
+            ? `加板：点柜体内部即可加${addKind === 'shelf' ? '层板' : '竖隔板'}（工具栏可切换）`
+            : tool === 'openclose'
+              ? '开合：点门板 / 抽屉切换打开与关闭；双击也可切换'
+              : `点击选择${selectScope === 'whole' ? '整体柜体' : '板件/门板/抽屉/五金'}${selectScope === 'part' ? '，选中板件后可拖动蓝色手柄调尺寸' : '，拖动蓝色手柄可调整整柜尺寸'}${view === 'outline' ? ' · 拖动节点修改轮廓' : ''}`}
+      </div>
     </div>
   )
+}
+
+function kindSelectable(p: Panel): boolean {
+  return !p.locked && !p.kind.startsWith('drawer') && p.kind !== 'door'
 }

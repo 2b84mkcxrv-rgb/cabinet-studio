@@ -1,9 +1,12 @@
 import { create } from 'zustand'
 import type {
-  Annotation, AnnotationTarget, Cabinet, Door, Drawer, Hardware, Material, Panel, Project, ProjectMeta, ToolMode, Vec3, ViewMode,
+  AddBoardKind, Annotation, AnnotationTarget, Cabinet, Door, Drawer, Hardware, Material, Panel, Project, ProjectMeta, SelectScope, ToolMode, Vec3, ViewMode,
 } from '../types'
 import { DEFAULT_MATERIALS } from '../data/materials'
 import { calculateCabinet } from '../engine/calc'
+import { cutCabinetPanels } from '../engine/cut'
+import type { CutSpec } from '../engine/cut'
+import { createManualBoard } from '../engine/edit'
 import { defaultAnnotationPlacement, findTargetCenter, normalizeAnnotations } from '../engine/annotations'
 import { createCabinet, createHardware, createProject, uid } from '../data/factory'
 import type { CatalogItem } from '../data/catalog'
@@ -28,6 +31,10 @@ interface StudioState {
   toast: string | null
   /** 删除弹窗是否打开：可选择删除部分结构或整个柜体 */
   deleteOpen: boolean
+  /** 选择目标：part=点击选部件，whole=点击选整个柜体（改色/删除/切割等作用于整柜） */
+  selectScope: SelectScope
+  /** 加板工具添加的板件类型 */
+  addKind: AddBoardKind
 
   init: () => Promise<void>
   newProject: (name?: string) => void
@@ -51,6 +58,18 @@ interface StudioState {
   closeDeleteDialog: () => void
   /** 批量删除所选部件（板件/门板/抽屉/五金/文字说明），一次操作一条历史 */
   removeItems: (cabinetId: string, items: Array<{ kind: PartKind; id: string }>) => void
+  /** 直接删除当前选中的部件（板件/门板/抽屉/五金/文字说明），返回是否删除成功 */
+  removeSelectedPart: () => boolean
+  setSelectScope: (scope: SelectScope) => void
+  setAddKind: (kind: AddBoardKind) => void
+  /** 在柜体内部点按位置加一块层板或竖隔板 */
+  addBoardAt: (cabinetId: string, kind: AddBoardKind, point: { x?: number; y?: number }) => Panel | null
+  /** 沿自动水平/垂直的直线切割板件，返回被切开的板件数量 */
+  cutAt: (cabinetId: string, spec: CutSpec, onlyPanelId?: string) => number
+  /** 拖动缩放手柄时实时更新部件尺寸/位置（不写历史，配合 beginDrag/commitDrag） */
+  liveUpdatePartSize: (cabinetId: string, kind: 'panel' | 'door' | 'drawer' | 'hardware', id: string, patch: { size?: Vec3; position?: Vec3 }) => void
+  /** 拖动整柜缩放手柄时实时更新柜体尺寸并重算结构 */
+  liveResizeCabinet: (id: string, patch: Partial<Pick<Cabinet, 'width' | 'height' | 'depth' | 'position'>>) => void
   setView: (view: ViewMode) => void
   setTool: (tool: ToolMode) => void
   toggleDoors: () => void
@@ -166,6 +185,8 @@ export const useStore = create<StudioState>((set, get) => ({
   saving: false,
   toast: null,
   deleteOpen: false,
+  selectScope: 'part',
+  addKind: 'shelf',
 
   init: async () => {
     const meta = await listProjects()
@@ -351,6 +372,97 @@ export const useStore = create<StudioState>((set, get) => ({
       set({ selection: null })
     }
   },
+  removeSelectedPart: () => {
+    const s = get()
+    const sel = s.selection
+    if (!s.project || !sel) return false
+    // 优先用当前选中的柜体；若选中的柜体为空（例如撤销整柜删除后），按部件所属柜体自动定位
+    const owner = (c: Cabinet) =>
+      c.panels.some((p) => p.id === sel.id) || c.doors.some((d) => d.id === sel.id) || c.drawers.some((d) => d.id === sel.id)
+      || c.hardware.some((h) => h.id === sel.id) || (c.annotations ?? []).some((a) => a.id === sel.id)
+    const cabId = s.selectedCabinetId && s.project.cabinets.some((c) => c.id === s.selectedCabinetId) ? s.selectedCabinetId : s.project.cabinets.find(owner)?.id
+    if (!cabId) return false
+    const cab = s.project.cabinets.find((c) => c.id === cabId)
+    if (!cab) return false
+    const label = sel.kind === 'panel' ? cab.panels.find((p) => p.id === sel.id)?.name
+      : sel.kind === 'door' ? cab.doors.find((d) => d.id === sel.id)?.name
+        : sel.kind === 'drawer' ? cab.drawers.find((d) => d.id === sel.id)?.name
+          : sel.kind === 'hardware' ? cab.hardware.find((h) => h.id === sel.id)?.name
+            : cab.annotations?.find((a) => a.id === sel.id)?.text.trim() || '文字说明'
+    s.removeItems(cab.id, [{ kind: sel.kind, id: sel.id }])
+    const toast = label ? `已删除「${label}」，按 Ctrl+Z 可撤销` : '已删除所选部件，按 Ctrl+Z 可撤销'
+    get().showToast(toast)
+    setTimeout(() => get().showToast(null), 2400)
+    return true
+  },
+  setSelectScope: (scope) => set(scope === 'whole' ? { selectScope: scope, selection: null } : { selectScope: scope }),
+  setAddKind: (kind) => set({ addKind: kind }),
+  addBoardAt: (cabinetId, kind, point) => {
+    const state = get()
+    const project = state.project
+    const cab = project?.cabinets.find((c) => c.id === cabinetId)
+    if (!project || !cab) return null
+    const id = uid()
+    const panel = createManualBoard(cab, kind, point, id, project.settings.snap)
+    if (!panel) return null
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => (c.id === cabinetId ? { ...c, panels: [...c.panels, panel] } : c)),
+    }), { recalc: false })
+    if (state.selectScope === 'part') {
+      set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id } })
+    } else {
+      set({ selectedCabinetId: cabinetId, selection: null })
+    }
+    get().showToast(`已添加${panel.name}，可直接拖动手柄调尺寸`)
+    setTimeout(() => get().showToast(null), 2400)
+    return panel
+  },
+  cutAt: (cabinetId, spec, onlyPanelId) => {
+    const state = get()
+    const project = state.project
+    const cab = project?.cabinets.find((c) => c.id === cabinetId)
+    if (!project || !cab) return 0
+    const res = cutCabinetPanels(cab, { ...spec, snap: spec.snap ?? project.settings.snap }, { onlyPanelId, makeId: uid })
+    if (res.pieces === 0) {
+      get().showToast('切割线没有穿过可切割的板件（需完整穿过板件，且切开后每段 ≥ 30mm）')
+      setTimeout(() => get().showToast(null), 2800)
+      return 0
+    }
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => (c.id === cabinetId ? res.cabinet : c)),
+    }), { recalc: false })
+    const sel = state.selection
+    if (sel?.kind === 'panel' && !res.cabinet.panels.some((p) => p.id === sel.id)) set({ selection: null })
+    get().showToast(`已切割 ${res.pieces} 块板件，一分为二；按 Ctrl+Z 可撤销`)
+    setTimeout(() => get().showToast(null), 2600)
+    return res.pieces
+  },
+  liveUpdatePartSize: (cabinetId, kind, id, patch) => set((s) => {
+    if (!s.project) return {}
+    return {
+      project: {
+        ...s.project,
+        cabinets: s.project.cabinets.map((c) => {
+          if (c.id !== cabinetId) return c
+          if (kind === 'panel') return { ...c, panels: c.panels.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
+          if (kind === 'door') return { ...c, doors: c.doors.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
+          if (kind === 'drawer') return { ...c, drawers: c.drawers.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
+          return { ...c, hardware: c.hardware.map((p) => (p.id === id ? { ...p, ...patch } : p)) }
+        }),
+      },
+    }
+  }),
+  liveResizeCabinet: (id, patch) => set((s) => {
+    if (!s.project) return {}
+    return {
+      project: {
+        ...s.project,
+        cabinets: s.project.cabinets.map((c) => (c.id === id ? calculateCabinet({ ...c, ...patch }) : c)),
+      },
+    }
+  }),
   setView: (view) => set({ view }),
   setTool: (tool) => set({ tool }),
   toggleDoors: () => set({ showDoors: !get().showDoors }),
@@ -359,7 +471,10 @@ export const useStore = create<StudioState>((set, get) => ({
 
   updatePanel: (cabinetId, id, patch) => mutate(get, set, (p) => ({
     ...p,
-    cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, panels: c.panels.map((x) => x.id === id ? { ...x, ...patch } : x) } : c),
+    cabinets: p.cabinets.map((c) => c.id === cabinetId ? {
+      ...c,
+      panels: c.panels.map((x) => x.id === id ? { ...x, ...patch, ...(patch.size || patch.position || patch.rotation ? { customized: true } : {}) } : x),
+    } : c),
   }), { recalc: false }),
   addPanel: (cabinetId) => {
     const id = uid()
@@ -390,7 +505,10 @@ export const useStore = create<StudioState>((set, get) => ({
   },
   updateDoor: (cabinetId, id, patch) => mutate(get, set, (p) => ({
     ...p,
-    cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, doors: c.doors.map((x) => x.id === id ? { ...x, ...patch } : x) } : c),
+    cabinets: p.cabinets.map((c) => c.id === cabinetId ? {
+      ...c,
+      doors: c.doors.map((x) => x.id === id ? { ...x, ...patch, ...(patch.size || patch.position || patch.rotation ? { customized: true } : {}) } : x),
+    } : c),
   }), { recalc: false }),
   toggleDoor: (cabinetId, id) => {
     const c = get().project?.cabinets.find((x) => x.id === cabinetId)
@@ -399,7 +517,10 @@ export const useStore = create<StudioState>((set, get) => ({
   },
   updateDrawer: (cabinetId, id, patch) => mutate(get, set, (p) => ({
     ...p,
-    cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, drawers: c.drawers.map((x) => x.id === id ? { ...x, ...patch } : x) } : c),
+    cabinets: p.cabinets.map((c) => c.id === cabinetId ? {
+      ...c,
+      drawers: c.drawers.map((x) => x.id === id ? { ...x, ...patch, ...(patch.size || patch.position ? { customized: true } : {}) } : x),
+    } : c),
   }), { recalc: false }),
   toggleDrawer: (cabinetId, id) => {
     const c = get().project?.cabinets.find((x) => x.id === cabinetId)
@@ -598,13 +719,15 @@ export const useStore = create<StudioState>((set, get) => ({
   } : {}),
   liveUpdatePart: (cabinetId, kind, id, patch) => set((s) => {
     if (!s.project) return {}
+    const p = patch as Record<string, unknown>
+    const mark = kind === 'panel' && ('position' in p || 'rotation' in p || 'size' in p) ? { customized: true } : {}
     return {
       project: {
         ...s.project,
         cabinets: s.project.cabinets.map((c) => {
           if (c.id !== cabinetId) return c
-          if (kind === 'panel') return { ...c, panels: c.panels.map((p) => p.id === id ? { ...p, ...patch } as Panel : p) }
-          return { ...c, hardware: c.hardware.map((p) => p.id === id ? { ...p, ...patch } as Hardware : p) }
+          if (kind === 'panel') return { ...c, panels: c.panels.map((x) => x.id === id ? { ...x, ...patch, ...mark } as Panel : x) }
+          return { ...c, hardware: c.hardware.map((x) => x.id === id ? { ...x, ...patch } as Hardware : x) }
         }),
       },
     }
@@ -647,3 +770,28 @@ export const useStore = create<StudioState>((set, get) => ({
   },
   showToast: (message) => set({ toast: message }),
 }))
+
+/**
+ * 按当前「选择目标」与选中项执行删除：
+ * - 已选中部件（组件模式）：直接删除该部件（可 Ctrl+Z 撤销）
+ * - 选择整体且已选柜体：确认后删除整个柜体
+ * - 其余情况：打开删除弹窗，精细勾选要删除的结构或整柜
+ */
+export function deleteCurrentTarget(): void {
+  const s = useStore.getState()
+  if (!s.project) return
+  if (s.selectScope === 'whole' && s.selectedCabinetId) {
+    const c = s.project.cabinets.find((x) => x.id === s.selectedCabinetId)
+    if (!c) return
+    if (!window.confirm(`确定删除整个柜体「${c.name}」？此操作可撤销。`)) return
+    s.removeCabinet(c.id)
+    s.showToast('已删除整个柜体，按 Ctrl+Z 可撤销')
+    setTimeout(() => s.showToast(null), 2400)
+    return
+  }
+  if (s.selection) {
+    s.removeSelectedPart()
+    return
+  }
+  s.openDeleteDialog()
+}
