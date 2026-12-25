@@ -12,6 +12,7 @@ import type { CutSpec } from '../engine/cut'
 import { findMaterial } from '../data/materials'
 import { FREEFORM_SIZE } from '../data/factory'
 import { makeExtrudeGeometry, materialProps } from '../utils/threeMaterials'
+import { doorGeometryShape } from '../engine/openings'
 import type { ThreeMaterialProps } from '../utils/threeMaterials'
 import { createLabelTexture } from '../utils/labelTexture'
 import { DrawerProduct3D, HardwareProduct3D } from './HardwareProductModel'
@@ -291,11 +292,13 @@ function DoorMesh({ door, materials, wireframe, selected, onSelect, cabinet }: P
   const t = mmToM(door.thickness)
   const isVertical = door.type === 'liftUp' || door.type === 'flipDown'
   const hingeSign = door.hingeSide === 'left' ? 1 : -1
-  // 异形/弧形门板：真实轮廓挤出几何（斜角/梯形/弧形/不规则门板）
+  // 异形/弧形门板：真实轮廓挤出几何；带开口/镂空时在挤出形状中挖孔（玻璃窗 / 通风口 / 随轮廓镂空）
   const geometry = useMemo(() => {
+    const withHoles = doorGeometryShape(door)
+    if (withHoles) return makeExtrudeGeometry(withHoles.outer, door.extrudeLength ?? door.thickness, door.extrudeAxis ?? 'z', withHoles.holes)
     if (!door.shapePoints?.length) return null
     return makeExtrudeGeometry(door.shapePoints, door.extrudeLength ?? door.thickness, door.extrudeAxis ?? 'z')
-  }, [door.shapePoints, door.thickness, door.extrudeAxis, door.extrudeLength])
+  }, [door.shapePoints, door.openings, door.thickness, door.extrudeAxis, door.extrudeLength, door.size[0], door.size[1]])
   useEffect(() => () => geometry?.dispose(), [geometry])
 
   useFrame((_, delta) => {

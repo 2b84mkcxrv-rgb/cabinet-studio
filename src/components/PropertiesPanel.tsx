@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload, AlertTriangle, Wrench, Check } from 'lucide-react'
+import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload, AlertTriangle, Wrench, Check, Circle, Square, Trash2, Pentagon } from 'lucide-react'
 import { RULES } from '../engine/calc'
 import { DOOR_TYPES, SHAPES } from '../data/catalog'
 import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, defaultSurface, needsSecondColor } from '../data/materials'
@@ -9,13 +9,14 @@ import { describeAnnotationTarget, resolveAnnotation } from '../engine/annotatio
 import { checkHardwareFit, hardwareOpenLabel, isFixtureProduct, sinkCutout } from '../engine/hardware'
 import { hingeCountFor } from '../engine/features'
 import { DOOR_COVER_LABELS } from '../data/production'
+import { OPENING_FILL_LABELS, OPENING_KIND_LABELS, isOpeningUnsupported, openingSummary, validateDoorOpenings } from '../engine/openings'
 import {
   CABINET_CATEGORY_LABELS, FINISH_OPTIONS, HARDWARE_CATEGORY_LABELS, MODEL3D_LABELS,
   SPEC_CONFIDENCE_LABELS, SPEC_SOURCE_LABELS, findHardwareProduct,
 } from '../data/hardwareProducts'
 import { materialSwatchStyle, shadeColor, toColorInput } from '../utils/materialSwatch'
 import { useStore } from '../store/useStore'
-import type { Annotation, Cabinet, Door, Drawer, Hardware, HardwareProduct, Material, MaterialType, Panel } from '../types'
+import type { Annotation, Cabinet, Door, DoorOpening, Drawer, Hardware, HardwareProduct, Material, MaterialType, Panel } from '../types'
 
 const STRUCT_PARAM_LABELS: Record<string, string> = {
   levels: '层数', postSize: '柱径', platformSize: '跳台尺寸', house: '猫窝 / 城堡屋',
@@ -557,7 +558,35 @@ function DoorProps({ cabinet, door, update, toggle }: {
   const cover: NonNullable<Door['cover']> = (cabinet.shapeParams?.doorCover as NonNullable<Door['cover']> | undefined) ?? production?.doorCover ?? 'full'
   const autoHinges = hingeCountFor(door.size[1], cover, door.type)
   const hingeCount = door.hingeCount ?? autoHinges
+  // 门板开口 / 镂空（第四阶段）：坐标相对门板中心（mm），X 向右、Y 向上
+  const openings = door.openings ?? []
+  const openingIssues = validateDoorOpenings(door)
+  const openingUnsupported = isOpeningUnsupported(door)
+  const [selOpening, setSelOpening] = useState<string | null>(openings[0]?.id ?? null)
+  const setOpenings = (next: DoorOpening[]) => update(cabinet.id, door.id, { openings: next.length ? next : undefined })
+  const addOpening = (kind: DoorOpening['kind']) => {
+    const id = `op-${uid().slice(0, 8)}`
+    let o: DoorOpening
+    if (kind === 'circle') {
+      o = { id, kind, name: '圆形玻璃窗', cx: 0, cy: 0, r: Math.max(30, Math.round(Math.min(door.size[0], door.size[1]) * 0.16)), fill: 'glass' }
+    } else if (kind === 'rect') {
+      o = { id, kind, name: '矩形开口', cx: 0, cy: 0, w: Math.max(60, Math.round(door.size[0] * 0.55)), h: Math.max(80, Math.round(door.size[1] * 0.45)), corner: 0, fill: 'hole' }
+    } else {
+      o = { id, kind, name: '随轮廓玻璃窗', cx: 0, cy: 0, r: 60, corner: 0, fill: 'glass' }
+    }
+    setOpenings([...openings, o])
+    setSelOpening(id)
+  }
+  const patchOpening = (id: string, patch: Partial<DoorOpening>) => setOpenings(openings.map((o) => (o.id === id ? { ...o, ...patch } : o)))
+  const removeOpening = (id: string) => {
+    const next = openings.filter((o) => o.id !== id)
+    setOpenings(next)
+    if (selOpening === id) setSelOpening(next[0]?.id ?? null)
+  }
+  const curOpening = openings.find((o) => o.id === selOpening) ?? null
+  const curSummary = curOpening ? openingSummary(curOpening, door) : null
   return (
+    <>
     <Section title={`选中门板 · ${door.name}`}>
       <label className="field"><span>开门方式</span><select value={door.type} onChange={(e) => update(cabinet.id, door.id, { type: e.target.value as Door['type'] })}>
         {DOOR_TYPES.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -582,6 +611,102 @@ function DoorProps({ cabinet, door, update, toggle }: {
         <button className="btn outline small full" onClick={() => useStore.getState().addAnnotation(cabinet.id, { target: { kind: 'door', id: door.id } })}><MessageSquarePlus size={13} /> 为此门板添加文字说明</button>
       </div>
     </Section>
+    <Section title="门板开口 / 镂空" defaultOpen>
+      {openingUnsupported && (
+        <div className="field-note" data-opening-unsupported>弧形 / 曲面门板按弧形工艺加工，暂不支持平面开口 / 镂空；平面开口仅适用于平开门 / 推拉门 / 异形平板门。</div>
+      )}
+      {door.shapePoints && door.shapePoints.length >= 3 && !openingUnsupported && (
+        <div className="field-note">当前为异形门板：开口坐标以门板轮廓包围盒中心为原点；选「随轮廓镂空」可按四周内缩生成随斜边 / 梯形门板变化的玻璃窗。</div>
+      )}
+      {!openingUnsupported && (
+        <div className="opening-add-row">
+          <button className="btn ghost small" data-add-opening="circle" onClick={() => addOpening('circle')}><Circle size={12} /> 圆形开孔</button>
+          <button className="btn ghost small" data-add-opening="rect" onClick={() => addOpening('rect')}><Square size={12} /> 矩形开孔</button>
+          <button className="btn ghost small" data-add-opening="contour" onClick={() => addOpening('contour')}><Pentagon size={12} /> 随轮廓镂空</button>
+        </div>
+      )}
+      <div className="opening-list" data-door-openings={openings.length}>
+        {openings.length === 0 && (
+          <div className="field-note">暂无开口：可添加圆形 / 矩形开孔，或异形门板随轮廓镂空（玻璃窗、通风口、造型镂空），3D / 2D / 加工图纸实时挖空。</div>
+        )}
+        {openings.map((o) => {
+          const os = openingSummary(o, door)
+          const active = selOpening === o.id
+          return (
+            <div key={o.id} className={`opening-row${active ? ' active' : ''}`}>
+              <button className="opening-row-btn" data-opening-select={o.id} onClick={() => setSelOpening(o.id)}>
+                <span>{o.name || OPENING_KIND_LABELS[o.kind]}</span>
+                <em>{OPENING_KIND_LABELS[o.kind]} · {OPENING_FILL_LABELS[o.fill ?? 'hole']} · {os.valid ? `${Math.max(1, Math.round(os.area / 100))} cm²` : '无效'}</em>
+              </button>
+              <button className="icon-btn" data-del-opening={o.id} title="删除开口" onClick={() => removeOpening(o.id)}><Trash2 size={13} /></button>
+            </div>
+          )
+        })}
+      </div>
+      {openingIssues.length > 0 && (
+        <div className="opening-issues" data-opening-issues={openingIssues.length}>
+          {openingIssues.map((it, idx) => (
+            <div key={`${it.code}-${it.openingId ?? idx}`} className="opening-issue" data-opening-issue={it.code}><AlertTriangle size={12} /> {it.message}</div>
+          ))}
+        </div>
+      )}
+      {curOpening && (
+        <div className="opening-editor" data-opening-editor={curOpening.id}>
+          <div className="field-grid">
+            <label className="field"><span>用途名称</span>
+              <input data-opening-name value={curOpening.name ?? ''} onChange={(e) => patchOpening(curOpening.id, { name: e.target.value })} />
+            </label>
+            <label className="field"><span>开口类型</span>
+              <select data-opening-kind value={curOpening.kind} onChange={(e) => patchOpening(curOpening.id, { kind: e.target.value as DoorOpening['kind'] })}>
+                <option value="circle">圆形开孔</option>
+                <option value="rect">矩形开孔</option>
+                <option value="contour">随轮廓镂空</option>
+              </select>
+            </label>
+            <label className="field"><span>中心 X（向右 mm）</span>
+              <input data-opening-cx type="number" value={curOpening.cx} onChange={(e) => patchOpening(curOpening.id, { cx: Number(e.target.value) || 0 })} />
+            </label>
+            <label className="field"><span>中心 Y（向上 mm）</span>
+              <input data-opening-cy type="number" value={curOpening.cy} onChange={(e) => patchOpening(curOpening.id, { cy: Number(e.target.value) || 0 })} />
+            </label>
+            {curOpening.kind === 'circle' && (
+              <label className="field"><span>半径 (mm)</span>
+                <input data-opening-r type="number" min={1} value={curOpening.r ?? 100} onChange={(e) => patchOpening(curOpening.id, { r: Math.max(1, Number(e.target.value) || 0) })} />
+              </label>
+            )}
+            {curOpening.kind === 'rect' && (
+              <>
+                <label className="field"><span>宽度 (mm)</span>
+                  <input data-opening-w type="number" min={1} value={curOpening.w ?? 300} onChange={(e) => patchOpening(curOpening.id, { w: Math.max(1, Number(e.target.value) || 0) })} />
+                </label>
+                <label className="field"><span>高度 (mm)</span>
+                  <input data-opening-h type="number" min={1} value={curOpening.h ?? 400} onChange={(e) => patchOpening(curOpening.id, { h: Math.max(1, Number(e.target.value) || 0) })} />
+                </label>
+              </>
+            )}
+            {curOpening.kind === 'contour' && (
+              <label className="field"><span>四周内缩 (mm)</span>
+                <input data-opening-r type="number" min={1} value={curOpening.r ?? 60} onChange={(e) => patchOpening(curOpening.id, { r: Math.max(1, Number(e.target.value) || 0) })} />
+              </label>
+            )}
+            {curOpening.kind !== 'circle' && (
+              <label className="field"><span>圆角 (mm)</span>
+                <input data-opening-corner type="number" min={0} value={curOpening.corner ?? 0} onChange={(e) => patchOpening(curOpening.id, { corner: Math.max(0, Number(e.target.value) || 0) })} />
+              </label>
+            )}
+            <label className="field"><span>开口处理</span>
+              <select data-opening-fill value={curOpening.fill ?? 'hole'} onChange={(e) => patchOpening(curOpening.id, { fill: e.target.value as DoorOpening['fill'] })}>
+                {Object.entries(OPENING_FILL_LABELS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </select>
+            </label>
+          </div>
+          <div className="field-note" data-opening-metrics>
+            开口面积 {curSummary?.valid ? `${Math.round(curSummary.area / 100)} cm²` : '无效'} · 周长 {Math.round(curSummary?.perimeter ?? 0)} mm · 多边形 {curSummary?.polygon?.length ?? 0} 节点{curSummary?.valid ? '' : '（尺寸过小或内缩塌陷）'}
+          </div>
+        </div>
+      )}
+    </Section>
+    </>
   )
 }
 

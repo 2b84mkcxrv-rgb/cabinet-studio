@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Annotation, Cabinet, Door, Panel, Vec2, Vec3, ViewMode } from '../types'
 import { outlineBounds } from '../engine/geometry'
 import { flattenContour } from '../engine/contour'
+import { openingSummary } from '../engine/openings'
 import { annotationText, charWidthEm, resolveAnnotation, wrapAnnotationText } from '../engine/annotations'
 import { resizeBox, resizeCabinetBox } from '../engine/edit'
 import { countCutPieces } from '../engine/cut'
@@ -658,16 +659,35 @@ export function View2D({ view }: Props) {
             // 实心门板不透明显示，保证 2D 颜色与所选颜色一致；玻璃门按材质透明度透出内部结构
             const doorOpacity = dm.opacity < 1 ? Math.max(0.35, dm.opacity + 0.25) : 1
             const isSel = selection?.kind === 'door' && selection.id === d.id
-            // 异形/弧形门板：俯视图按真实门板轮廓绘制
+            // 异形/弧形门板：俯视图/轮廓图按真实门板轮廓绘制
             const doorPoly = d.shapePoints && d.shapePoints.length >= 3 && (view === 'top' || view === 'outline') && d.extrudeAxis === 'y' && Math.abs(d.rotation[1]) < 1e-4
               ? d.shapePoints.map(([lx, lz]) => toSvg(c.position[0] + d.position[0] + lx, c.position[2] + d.position[2] + lz).join(',')).join(' ')
               : null
-            return <g key={d.id} data-door-id={d.id} data-open={d.isOpen ? '1' : '0'} data-door-shape={doorPoly ? 'polygon' : 'rect'} onPointerDown={(e) => startMove(e, c, 'door', d.id, d.position)} onClick={(e) => pickPart(c, e, 'door', d.id)}
+            // 正视/结构视图：斜顶异形门板（extrudeAxis=z）按真实轮廓绘制
+            const faceView = view === 'front' || view === 'structure'
+            const facePoly = faceView && d.shapePoints && d.shapePoints.length >= 3 && (d.extrudeAxis ?? 'z') === 'z' && Math.abs(d.rotation[1]) < 1e-4
+              ? d.shapePoints.map(([lx, ly]) => toSvg(c.position[0] + d.position[0] + lx, c.position[1] + (c.height - (d.position[1] + ly))).join(',')).join(' ')
+              : null
+            // 门板开口 / 镂空（正视图与结构图显示孔洞）
+            const openingEls = faceView && Math.abs(d.rotation[1]) < 1e-4 && (d.openings?.length ?? 0) > 0
+              ? (d.openings ?? []).map((o) => {
+                const os = openingSummary(o, d)
+                if (!os.polygon) return null
+                const pts = os.polygon.map(([lx, ly]) => toSvg(c.position[0] + d.position[0] + lx, c.position[1] + (c.height - (d.position[1] + ly))).join(',')).join(' ')
+                const fill = o.fill === 'glass' ? '#a9d6f0' : o.fill === 'same' ? dm.color : '#ffffff'
+                return <polygon key={o.id} data-door-opening={o.id} data-opening-kind={o.kind} points={pts} fill={fill} stroke="#b45309" strokeWidth="1.1" strokeDasharray={o.fill === 'hole' || !o.fill ? '4 2' : undefined} opacity={doorOpacity} />
+              })
+              : null
+            const hasPoly = !!(facePoly || doorPoly)
+            return <g key={d.id} data-door-id={d.id} data-open={d.isOpen ? '1' : '0'} data-door-shape={hasPoly ? 'polygon' : 'rect'} data-door-openings={d.openings?.length ?? 0} onPointerDown={(e) => startMove(e, c, 'door', d.id, d.position)} onClick={(e) => pickPart(c, e, 'door', d.id)}
               onDoubleClick={(e) => { e.stopPropagation(); toggleDoor(c.id, d.id) }}>
-              {doorPoly
-                ? <polygon points={doorPoly} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />
-                : <rect x={rx} y={ry} width={r.w} height={r.h} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />}
-              {!doorPoly && <line x1={rx} y1={ry + r.h / 2} x2={rx + r.w} y2={ry + r.h / 2} stroke="#7c8794" strokeWidth="0.6" />}
+              {facePoly
+                ? <polygon points={facePoly} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />
+                : doorPoly
+                  ? <polygon points={doorPoly} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />
+                  : <rect x={rx} y={ry} width={r.w} height={r.h} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />}
+              {openingEls}
+              {!hasPoly && <line x1={rx} y1={ry + r.h / 2} x2={rx + r.w} y2={ry + r.h / 2} stroke="#7c8794" strokeWidth="0.6" />}
               <text x={rx + r.w / 2} y={ry + fs * 1.05} textAnchor="middle" fontSize={fs * 0.78} fill="#33506e">门{i + 1}{d.isOpen ? ' · 已打开' : ''}</text>
               {isSel && (overlayHandles.push(<g key={`dh-${d.id}`}>{partHandles(c, 'door', d.id, d.size, d.position, { x: rx, y: ry, w: r.w, h: r.h })}</g>), null)}
             </g>

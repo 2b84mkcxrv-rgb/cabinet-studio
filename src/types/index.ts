@@ -192,6 +192,26 @@ export interface Panel {
   trace?: Trace
 }
 
+/** 门板开口 / 镂空：坐标相对门板中心（mm），X 向右、Y 向上（正面视图）；弧形门板暂不支持平面开口 */
+export interface DoorOpening {
+  id: string
+  /** circle=圆形开孔；rect=矩形开孔（可圆角）；contour=随门板轮廓内缩镂空（异形/斜边门板玻璃窗） */
+  kind: 'circle' | 'rect' | 'contour'
+  /** 用途名称：玻璃窗 / 通风口 / 造型镂空等 */
+  name?: string
+  cx: number
+  cy: number
+  /** 圆形半径 / 轮廓镂空四周内缩量（mm） */
+  r?: number
+  /** 矩形开口宽/高（mm） */
+  w?: number
+  h?: number
+  /** 圆角半径（mm） */
+  corner?: number
+  /** 开口处理：hole=通透镂空；glass=镶嵌玻璃；same=同色衬板/造型 */
+  fill?: 'hole' | 'glass' | 'same'
+}
+
 export interface Door {
   id: string
   type: DoorType
@@ -217,6 +237,8 @@ export interface Door {
   extrudeLength?: number
   /** 门板轮廓是否为弧形（用于异形推拉/弧形门说明） */
   curved?: boolean
+  /** 门板开口 / 镂空（玻璃窗、通风口、造型镂空） */
+  openings?: DoorOpening[]
   /** 手动改过尺寸/位置：重算时保持 */
   customized?: boolean
   trace?: Trace

@@ -323,12 +323,26 @@ export function materialProps(material: Material | undefined, wireframe = false)
  * axis='y'：轮廓在 (x, z) 平面，沿 Y 挤出（异形顶底板/弧形立板平面轮廓）；
  * axis='x'：轮廓在 (-z, y) 平面，沿 X 挤出（斜顶板侧剖面/沿宽度挤出的异形板）。
  */
-export function makeExtrudeGeometry(points: Array<[number, number]>, thickness: number, axis: 'x' | 'y' | 'z' = 'z'): THREE.BufferGeometry {
+export function makeExtrudeGeometry(
+  points: Array<[number, number]>,
+  thickness: number,
+  axis: 'x' | 'y' | 'z' = 'z',
+  holes?: Array<Array<[number, number]>>,
+): THREE.BufferGeometry {
   const shape = new THREE.Shape()
   if (points.length > 0) {
     shape.moveTo(points[0][0] / 1000, points[0][1] / 1000)
     for (let i = 1; i < points.length; i++) shape.lineTo(points[i][0] / 1000, points[i][1] / 1000)
     shape.closePath()
+  }
+  // 开口 / 镂空孔洞：与外形同坐标系（mm），Three.Shape 挤出时自动挖空
+  for (const hole of holes ?? []) {
+    if (hole.length < 3) continue
+    const path = new THREE.Path()
+    path.moveTo(hole[0][0] / 1000, hole[0][1] / 1000)
+    for (let i = 1; i < hole.length; i++) path.lineTo(hole[i][0] / 1000, hole[i][1] / 1000)
+    path.closePath()
+    shape.holes.push(path)
   }
   const geo = new THREE.ExtrudeGeometry(shape, { depth: thickness / 1000, bevelEnabled: false })
   if (axis === 'y') geo.rotateX(-Math.PI / 2)

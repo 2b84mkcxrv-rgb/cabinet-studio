@@ -203,6 +203,7 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
       visible: old.visible,
       isOpen: old.isOpen,
       openAngle: old.openAngle,
+      openings: old.openings ?? d.openings,
       customized: old.customized,
       size: old.customized ? old.size : d.size,
       position: old.customized ? old.position : d.position,
@@ -444,12 +445,37 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
         const isGlass = doorType === 'glass'
         const isDouble = doorType === 'double' || doorType === 'sliding'
         const hingeSide: 'left' | 'right' = isDouble ? (i === 0 ? 'left' : 'right') : doorType === 'rightHinge' ? 'right' : 'left'
+        // 斜顶真实异形门板：门板顶部随屋顶轮廓折线变化，按轮廓节点输出（不再用最低点矩形近似）
+        let slopedDoor: { points: Vec2[]; maxH: number; minH: number; cy: number } | null = null
+        if (topProfile) {
+          const x0 = x - eachW / 2
+          const x1 = x + eachW / 2
+          const bottom = TOE + vertInset + GAP
+          const topInset = vertInset + GAP
+          const xsSet = new Set<number>([x0, x1])
+          for (const [r] of topProfile) xsSet.add(clamp(r * W, x0, x1))
+          const xs = [...xsSet].sort((a, b) => a - b)
+          const tops = xs.map((xx) => [xx, Math.max(bottom + 20, topAt(xx) - topInset)] as [number, number])
+          const maxTop = Math.max(...tops.map((t) => t[1]))
+          const minTopDoor = Math.min(...tops.map((t) => t[1]))
+          const maxH = Math.max(20, maxTop - bottom)
+          const cy = bottom + maxH / 2
+          const pts: Vec2[] = [
+            [x0 - x, bottom - cy],
+            [x1 - x, bottom - cy],
+            ...[...tops].reverse().map(([xx, yy]) => [xx - x, yy - cy] as Vec2),
+          ]
+          slopedDoor = { points: pts, maxH, minH: Math.max(20, minTopDoor - bottom), cy }
+        }
+        const doorHUse = slopedDoor ? slopedDoor.maxH : doorH
+        const doorCy = slopedDoor ? slopedDoor.cy : TOE + vertInset + GAP + doorH / 2
+        const doorId = `${prefix}-door-${i}`
         doors.push({
-          id: `${prefix}-door-${i}`,
+          id: doorId,
           type: doorType as Door['type'],
           name: `门板 ${i + 1}`,
-          size: [Math.max(20, eachW), doorH, DT],
-          position: [x, TOE + vertInset + GAP + doorH / 2, z0],
+          size: [Math.max(20, eachW), doorHUse, DT],
+          position: [x, doorCy, z0],
           rotation: [0, 0, 0],
           thickness: DT,
           gap: GAP,
@@ -459,12 +485,13 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
           openAngle: doorType === 'liftUp' ? -75 : doorType === 'flipDown' ? 75 : -95,
           hingeSide,
           cover,
-          hingeCount: hingeCountFor(doorH, cover, doorType),
+          hingeCount: hingeCountFor(slopedDoor ? slopedDoor.minH : doorH, cover, doorType),
+          ...(slopedDoor ? { shapePoints: slopedDoor.points, extrudeAxis: 'z' as const, extrudeLength: DT } : {}),
           trace: trace('door.width = (W - 2*coverInset - gap*(n+1))/n', { W, GAP, n: count, T, inset: sideInset }, eachW, rid),
         })
-      }
-      if (topProfile && count > 0) {
-        addNote(`${prefix}-door-0`, '斜顶门板', '斜顶柜门板按最低点矩形下料，需按斜顶轮廓现场裁切/封边或改用上翻门')
+        if (slopedDoor) {
+          addNote(doorId, `斜顶门板 ${i + 1}`, `斜顶异形门板：按 ${slopedDoor.points.length} 节点真实轮廓（顶部随屋顶轮廓）加工，铰链按最低点高 ${Math.round(slopedDoor.minH)}mm 布置，核对斜顶处开启避让与门缝`)
+        }
       }
     }
   } else {

@@ -1,9 +1,10 @@
 import type {
-  BoardSpec, Cabinet, ContourSeg, Door, DoorCover, EdgeBandSpec, EdgeName, MachiningFeature, Panel, PanelKind, ProductionSettings, Vec2,
+  BoardSpec, Cabinet, ContourSeg, Door, DoorCover, DoorOpening, EdgeBandSpec, EdgeName, MachiningFeature, Panel, PanelKind, ProductionSettings, Vec2,
 } from '../types'
 import { EDGE_NAMES, normalizeProductionSettings } from '../data/production'
 import { doorFaceDims, panelFaceDims, polygonArea2, polygonPerimeter2, type FaceAxis } from './parts'
 import { contourMetrics, type ContourMetrics } from './contour'
+import { OPENING_KIND_LABELS, openingSummary, validateDoorOpenings } from './openings'
 import { applyFeatureOverrides, generateCabinetFeatures } from './features'
 
 export interface EdgeProduction {
@@ -63,6 +64,36 @@ export interface ProductionPart {
   }
   /** 弧形板参数（弧长/弦长/弧高/半径） */
   arc?: { chord: number; bulge: number; radius: number; arcLength: number; concave?: boolean }
+  /** 门板开口 / 镂空清单（坐标相对门板正面左下角，mm） */
+  openings?: Array<{
+    id: string
+    kind: DoorOpening['kind']
+    name: string
+    fill: NonNullable<DoorOpening['fill']>
+    cx: number
+    cy: number
+    r?: number
+    w?: number
+    h?: number
+    corner?: number
+    polygon?: Vec2[]
+    area: number
+    perimeter: number
+  }>
+  openingCount?: number
+  openingArea?: number
+  /** 弧形板弯曲展开参数：展开长×高、分段弯曲定位、每段弧长与折弯角 */
+  bend?: {
+    segments: number
+    arcLength: number
+    height: number
+    step: number
+    bendAngleDeg: number
+    radius: number
+    chord: number
+    bulge: number
+    direction: 'out' | 'in'
+  }
 }
 
 export interface ProductionReport {
@@ -231,6 +262,23 @@ export function computePartProduction(
   }
   if (contour?.hasSelfIntersection) warnings.push('轮廓存在自相交，请返回异形轮廓编辑器修正')
   if (!panel.visible) warnings.push('板件已隐藏，仍计入生产清单')
+  let bend: ProductionPart['bend'] | undefined
+  if (panel.kind === 'arcPanel' && panel.arcInfo) {
+    const a = panel.arcInfo
+    const segments = 6
+    const sweepDeg = a.radius > 0 ? (a.arcLength / a.radius) * 180 / Math.PI : 0
+    bend = {
+      segments,
+      arcLength: round1(a.arcLength),
+      height: round1(dims.width),
+      step: round1(a.arcLength / segments),
+      bendAngleDeg: round1(sweepDeg / segments),
+      radius: round1(a.radius),
+      chord: round1(a.chord),
+      bulge: round1(a.bulge),
+      direction: a.concave ? 'in' : 'out',
+    }
+  }
   return {
     id: panel.id,
     origin: 'panel',
@@ -258,6 +306,7 @@ export function computePartProduction(
     manualReason: polygon && polygon.length >= 3 ? manualReason : undefined,
     contour,
     arc: panel.kind === 'arcPanel' && panel.arcInfo ? { ...panel.arcInfo } : undefined,
+    bend,
   }
 }
 
@@ -285,6 +334,31 @@ export function computeDoorProduction(
   }
   if (door.type === 'sliding') warnings.push('推拉门：按单扇门板开料，轨道重叠量请在安装时核对')
   if (door.curved) warnings.push('弧形门板：按弧形轮廓/弧长展开加工，铰链位置与拉直器需现场核对')
+  // 门板开口 / 镂空：输出相对正面左下角的开口多边形、面积与周长；校验问题写入 warnings
+  const openingParts: NonNullable<ProductionPart['openings']> = []
+  for (const o of door.openings ?? []) {
+    const os = openingSummary(o, door)
+    openingParts.push({
+      id: o.id,
+      kind: o.kind,
+      name: o.name || OPENING_KIND_LABELS[o.kind],
+      fill: o.fill ?? 'hole',
+      cx: o.cx,
+      cy: o.cy,
+      r: o.r,
+      w: o.w,
+      h: o.h,
+      corner: o.corner,
+      polygon: os.facePolygon ?? undefined,
+      area: round1(os.area),
+      perimeter: round1(os.perimeter),
+    })
+  }
+  const openingArea = round1(openingParts.reduce((s2, o) => s2 + o.area, 0))
+  if (openingParts.length) {
+    warnings.push(`门板开口：共 ${openingParts.length} 处镂空/开孔，开口总面积 ${openingArea} mm²，按开口坐标加工并核对玻璃/衬板装配尺寸`)
+    for (const issue of validateDoorOpenings(door)) warnings.push(issue.message)
+  }
   return {
     id: door.id,
     origin: 'door',
@@ -312,6 +386,9 @@ export function computeDoorProduction(
     manualReason: polygon && polygon.length >= 3 ? (door.curved ? '弧形门板：按弧形轮廓加工并核对铰链/拉直器' : '异形门板：按完整轮廓坐标加工并人工确认') : undefined,
     contour,
     arc: door.curved ? { chord: Math.max(0, dims.length), bulge: 0, radius: 0, arcLength: dims.length } : undefined,
+    openings: openingParts.length ? openingParts : undefined,
+    openingCount: openingParts.length || undefined,
+    openingArea: openingParts.length ? openingArea : undefined,
   }
 }
 
@@ -335,7 +412,7 @@ export function computeProduction(cabinets: Cabinet[], productionInput?: Product
       cabParts.push(part)
     }
     const cabWarnings = cabParts.flatMap((p) => p.warnings
-      .filter((w) => w.startsWith('门板厚') || w.startsWith('轮廓存在自相交') || w.startsWith('弧形板'))
+      .filter((w) => w.startsWith('门板厚') || w.startsWith('轮廓存在自相交') || w.startsWith('弧形板') || w.startsWith('门板开口'))
       .map((w) => `${cab.name} · ${p.name}：${w}`))
     for (const note of cab.manualNotes ?? []) {
       const label = `${cab.name} · ${note.name}：${note.reason}`

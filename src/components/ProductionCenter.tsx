@@ -81,6 +81,34 @@ function isRound(f: MachiningFeature): boolean {
 }
 
 /** 加工图形：把板件正面轮廓、封边、孔位/槽/缺口与尺寸画成 SVG（坐标系 u 向右、v 向上，SVG 中 y 向下翻转） */
+/** 弧形板弯曲展开图：展开矩形 + 分段弯曲定位线 + 每段弧长 / 折弯角标注 */
+function BendDiagram({ bend }: { bend: NonNullable<ProductionPart['bend']> }) {
+  const W = 520
+  const H = 78
+  const padX = 26
+  const padY = 16
+  const bw = W - padX * 2
+  const bh = H - padY * 2
+  const segs = Math.max(1, bend.segments)
+  return (
+    <svg className="bend-svg" data-bend-diagram={bend.segments} viewBox={`0 0 ${W} ${H}`} role="img" aria-label="弧形板弯曲展开图">
+      <rect x={padX} y={padY} width={bw} height={bh} fill="#fff7e6" stroke="#b45309" strokeWidth={1.4} />
+      {Array.from({ length: segs + 1 }, (_, i) => {
+        const x = padX + (bw * i) / segs
+        return (
+          <g key={i}>
+            <line x1={x} y1={padY - 5} x2={x} y2={padY + bh + 5} stroke="#b45309" strokeWidth={i === 0 || i === segs ? 1.5 : 1} strokeDasharray={i === 0 || i === segs ? undefined : '4 3'} />
+            <text x={x} y={padY - 8} textAnchor="middle" fontSize={9} fill="#92400e">{i === 0 ? 'A' : i === segs ? 'B' : i}</text>
+          </g>
+        )
+      })}
+      <text x={padX + bw / 2} y={padY + bh / 2 + 3} textAnchor="middle" fontSize={10.5} fill="#78350f">
+        展开 {fmt(bend.arcLength)} × {fmt(bend.height)} mm · 分 {segs} 段（每段 {fmt(bend.step)} mm / 折弯 {fmt(bend.bendAngleDeg)}°）· R{fmt(bend.radius)} · {bend.direction === 'in' ? '内凹' : '外凸'}
+      </text>
+    </svg>
+  )
+}
+
 export function PanelDrawing({ part, mode, width, height, selectedId, onSelectFeature }: {
   part: ProductionPart
   mode: 'drawing' | 'editor' | 'mini'
@@ -111,6 +139,10 @@ export function PanelDrawing({ part, mode, width, height, selectedId, onSelectFe
         ) : (
           <rect x={0} y={0} width={L} height={Wd} fill="#f4f1ea" stroke="#1f2937" strokeWidth={2} />
         )}
+        {/* 门板开口 / 镂空（孔洞） */}
+        {part.openings?.map((o) => o.polygon && o.polygon.length >= 3 && (
+          <polygon key={o.id} data-drawing-opening={o.id} points={o.polygon.map(([u, v]) => `${u},${y(v)}`).join(' ')} fill="#ffffff" stroke="#b45309" strokeWidth={full ? 1.8 : 1.2} strokeDasharray={o.fill === 'hole' ? '6 3' : undefined} />
+        ))}
         {/* 封边标记（琥珀色粗线） */}
         {showBand && part.edges.filter((e) => e.banded).map((e) => {
           const st = { stroke: '#d97706', strokeWidth: full ? 7 : 5, strokeLinecap: 'round' as const }
@@ -835,6 +867,26 @@ export function ProductionCenter({ onClose }: { onClose: () => void }) {
                       <div className="polygon-coords" data-part-arc>
                         <strong>弧形参数：</strong>
                         <div>弦长 {fmt(currentPart.arc.chord)} mm · 弧高 {fmt(currentPart.arc.bulge)} mm · 半径 {fmt(currentPart.arc.radius)} mm · 弧长 {fmt(currentPart.arc.arcLength)} mm{currentPart.arc.concave ? ' · 内凹' : ' · 外凸'}</div>
+                      </div>
+                    )}
+                    {currentPart.bend && (
+                      <div className="polygon-coords" data-part-bend>
+                        <strong>弯曲展开参数：</strong>
+                        <div>展开尺寸 {fmt(currentPart.bend.arcLength)} × {fmt(currentPart.bend.height)} mm · 分 {currentPart.bend.segments} 段弯曲 · 每段弧长 {fmt(currentPart.bend.step)} mm · 每段折弯角 {fmt(currentPart.bend.bendAngleDeg)}° · 半径 {fmt(currentPart.bend.radius)} mm · 弧高 {fmt(currentPart.bend.bulge)} mm · 弦长 {fmt(currentPart.bend.chord)} mm · {currentPart.bend.direction === 'in' ? '内凹' : '外凸'}</div>
+                        <BendDiagram bend={currentPart.bend} />
+                      </div>
+                    )}
+                    {currentPart.openings && currentPart.openings.length > 0 && (
+                      <div className="polygon-coords" data-part-openings={currentPart.openings.length}>
+                        <strong>门板开口 / 镂空（{currentPart.openings.length} 处 · 总面积 {fmt(currentPart.openingArea ?? 0)} mm²）：</strong>
+                        {currentPart.openings.map((o) => (
+                          <div key={o.id} data-part-opening={o.id}>
+                            {o.name}（{o.kind === 'circle' ? '圆形开孔' : o.kind === 'rect' ? '矩形开孔' : '随轮廓镂空'} · {o.fill === 'glass' ? '镶嵌玻璃' : o.fill === 'same' ? '同色衬板' : '通透镂空'}）：中心({fmt(o.cx)}, {fmt(o.cy)}){o.kind === 'circle' ? ` · 半径 ${fmt(o.r ?? 0)} mm` : o.kind === 'rect' ? ` · 宽 ${fmt(o.w ?? 0)} × 高 ${fmt(o.h ?? 0)} mm${o.corner ? ` · 圆角 ${fmt(o.corner)} mm` : ''}` : ` · 四周内缩 ${fmt(o.r ?? 0)} mm${o.corner ? ` · 圆角 ${fmt(o.corner)} mm` : ''}`} · 面积 {fmt(o.area)} mm² · 周长 {fmt(o.perimeter)} mm · 轮廓 {o.polygon?.length ?? 0} 节点
+                          </div>
+                        ))}
+                        {currentPart.openings.some((o) => o.polygon?.length) && (
+                          <div>开口坐标（正面左下角）：{currentPart.openings.map((o) => o.polygon?.length ? `${o.name}=[${o.polygon.map(([u, v]) => `(${fmt(u)},${fmt(v)})`).join(' ')}]` : '').filter(Boolean).join('；')}</div>
+                        )}
                       </div>
                     )}
                     {currentPart.contour && (

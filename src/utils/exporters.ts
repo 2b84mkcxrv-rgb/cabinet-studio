@@ -236,10 +236,21 @@ function contourTextOf(p: ProductionPart): string {
   return edges + arc
 }
 
+function openingsTextOf(p: ProductionPart): string {
+  if (!p.openings?.length) return ''
+  return p.openings.map((o) => `${o.name}(${o.kind === 'circle' ? `圆 R${mm(o.r ?? 0)}` : o.kind === 'rect' ? `矩形 ${mm(o.w ?? 0)}×${mm(o.h ?? 0)}` : `轮廓内缩${mm(o.r ?? 0)}`} @(${mm(o.cx)},${mm(o.cy)}) ${o.fill === 'glass' ? '镶嵌玻璃' : o.fill === 'same' ? '同色衬板' : '通透镂空'} 面积${mm(o.area)} 周长${mm(o.perimeter)})`).join(' | ')
+}
+
+function bendTextOf(p: ProductionPart): string {
+  if (!p.bend) return ''
+  const b = p.bend
+  return `展开${mm(b.arcLength)}×${mm(b.height)} 分${b.segments}段 每段${mm(b.step)} 折弯${mm(b.bendAngleDeg)}° R${mm(b.radius)} 弧高${mm(b.bulge)} 弦长${mm(b.chord)} ${b.direction === 'in' ? '内凹' : '外凸'}`
+}
+
 /** 开料清单 CSV */
 export function exportProductionCSV(project: Project, reportInput?: ProductionReport) {
   const { report } = reportOf(project, reportInput)
-  const header = ['柜体', '部件', '类型', '板件类别', '板材规格', '基材', '颜色', '形状', '成品长(mm)', '成品宽(mm)', '厚度(mm)', '开料长(mm)', '开料宽(mm)', '封边后长(mm)', '封边后宽(mm)', '开料余量(mm)', '封边补偿(mm)', '四边封边', '封边总长(mm)', '面积(m²)', '纹理方向', '孔位/加工数', '备注', '轮廓节点数', '曲线边数', '异形轮廓参数', '需人工调整']
+  const header = ['柜体', '部件', '类型', '板件类别', '板材规格', '基材', '颜色', '形状', '成品长(mm)', '成品宽(mm)', '厚度(mm)', '开料长(mm)', '开料宽(mm)', '封边后长(mm)', '封边后宽(mm)', '开料余量(mm)', '封边补偿(mm)', '四边封边', '封边总长(mm)', '面积(m²)', '纹理方向', '孔位/加工数', '备注', '轮廓节点数', '曲线边数', '异形轮廓参数', '需人工调整', '开口数量', '开口总面积(mm²)', '开口参数', '弯曲展开参数']
   const lines = [header.join(',')]
   for (const p of report.parts) {
     lines.push([
@@ -250,6 +261,7 @@ export function exportProductionCSV(project: Project, reportInput?: ProductionRe
       p.allowance.cut, mm(p.allowance.edgeX), edgesText(p), mm(p.bandedLength), mm(p.area / 10000), p.grain,
       p.features.length, p.warnings.join('；'),
       p.contour ? p.contour.vertices.length : '', p.contour ? p.contour.curveCount : '', contourTextOf(p), p.manualReason ?? '',
+      p.openings?.length ?? '', p.openingArea ?? '', openingsTextOf(p), bendTextOf(p),
     ].map(csvCell).join(','))
   }
   downloadBlob('\ufeff' + lines.join('\n'), `${project.name}-开料清单.csv`, 'text/csv;charset=utf-8')
