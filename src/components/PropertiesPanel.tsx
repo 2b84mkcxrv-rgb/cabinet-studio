@@ -27,7 +27,7 @@ const PANEL_KIND_LABELS: Record<string, string> = {
   leftSide: '左侧板', rightSide: '右侧板', top: '顶板', bottom: '底板', back: '背板',
   fixedShelf: '固定层板', adjustableShelf: '活动层板', divider: '竖隔板',
   drawerFront: '抽屉面板', drawerSide: '抽屉侧板', drawerBottom: '抽屉底板',
-  toeKick: '踢脚板', filler: '收口板', edgePanel: '边立板',
+  toeKick: '踢脚板', filler: '收口板', edgePanel: '边立板', arcPanel: '弧形立板', cornerBrace: '凹角连接板',
 }
 const PANEL_KINDS = Object.keys(PANEL_KIND_LABELS)
 
@@ -65,7 +65,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   const {
     updateCabinet, updatePanel, updateDoor, updateDrawer, updateHardware, removePanel, removeHardware,
     toggleDoor, toggleDrawer, addAnnotation, updateAnnotation, removeAnnotation, selectPart,
-    addHardwareProduct, clearFitResult,
+    addHardwareProduct, clearFitResult, setOutlineOpen,
   } = useStore()
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
 
@@ -96,7 +96,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
     ? `选中部件 · ${materialPart.name}`
     : isFree ? `整个自由拼装区 · ${cabinet.name}（全部自由板件）` : `整个柜体 · ${cabinet.name}（板件/门板/抽屉）`
 
-  const setParam = (key: string, value: number) => updateCabinet(cabinet.id, { shapeParams: { ...cabinet.shapeParams, [key]: value } })
+  const setParam = (key: string, value: number | string) => updateCabinet(cabinet.id, { shapeParams: { ...cabinet.shapeParams, [key]: value } })
   const setStructParam = (key: string, value: number | string) => {
     if (!cabinet.structure) return
     updateCabinet(cabinet.id, { structure: { type: cabinet.structure.type, params: { ...cabinet.structure.params, [key]: value } } })
@@ -136,7 +136,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
         {!isFree && (
         <Section title="柜体基本参数">
           <div className="field name-field"><span>名称</span><input value={cabinet.name} onChange={(e) => updateCabinet(cabinet.id, { name: e.target.value })} /></div>
-          <label className="field"><span>柜体类型</span><select value={cabinet.shape} onChange={(e) => updateCabinet(cabinet.id, { shape: e.target.value as Cabinet['shape'], outline: [] })}>
+          <label className="field"><span>柜体类型</span><select value={cabinet.shape} onChange={(e) => updateCabinet(cabinet.id, { shape: e.target.value as Cabinet['shape'], outline: [], contour: undefined })}>
             {SHAPES.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select></label>
           <div className="field-grid">
@@ -203,19 +203,136 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
         </Section>)}
 
         {!isFree && (<Section title="异形参数" defaultOpen={false}>
-          {cabinet.shape === 'slopedTop' && <NumberField label="斜顶落差" value={Number(cabinet.shapeParams.slope ?? 300)} onChange={(v) => setParam('slope', v)} />}
+          <div className="button-row">
+            <button className="btn outline small full" data-open-outline-from-panel onClick={() => setOutlineOpen(true)}><Plus size={13} /> 打开异形轮廓编辑器（自由绘制 / 拖动节点 / 圆弧曲线 / 网格与角度吸附）</button>
+          </div>
+          {cabinet.shape === 'slopedTop' && (
+            <>
+              <label className="field"><span>斜顶方向</span>
+                <select data-shape-param="slopeMode" value={String(cabinet.shapeParams.slopeMode ?? 'front')} onChange={(e) => setParam('slopeMode', e.target.value)}>
+                  <option value="front">前高后低（进深方向）</option>
+                  <option value="back">后高前低（进深方向）</option>
+                  <option value="both">前后双斜（进深方向）</option>
+                  <option value="left">左高右低（宽度方向）</option>
+                  <option value="right">右高左低（宽度方向）</option>
+                  <option value="bothSides">左右双斜（宽度方向）</option>
+                  <option value="multi">多段折线斜顶</option>
+                  <option value="roof">按屋顶轮廓</option>
+                </select>
+              </label>
+              <div className="field-grid">
+                <NumberField label="斜顶落差" value={Number(cabinet.shapeParams.slope ?? 300)} onChange={(v) => setParam('slope', v)} />
+                {['back', 'both', 'bothSides'].includes(String(cabinet.shapeParams.slopeMode ?? 'front')) && (
+                  <NumberField label="另一侧落差" value={Number(cabinet.shapeParams.slopeBack ?? cabinet.shapeParams.slope ?? 300)} onChange={(v) => setParam('slopeBack', v)} />
+                )}
+              </div>
+              {['multi', 'roof'].includes(String(cabinet.shapeParams.slopeMode ?? 'front')) && (
+                <label className="field"><span>屋顶轮廓（位置:相对落差，逗号分隔）</span>
+                  <input data-shape-param="roofProfile" placeholder="0:0.5, 0.35:0, 0.65:0.35, 1:0.6" value={String(cabinet.shapeParams.roofProfile ?? '')} onChange={(e) => setParam('roofProfile', e.target.value)} />
+                </label>
+              )}
+              <div className="field-note">进深方向斜顶生成斜边侧板 + 斜顶封板；宽度方向 / 多段 / 屋顶轮廓生成前后斜顶封板 + 分段斜顶板。门板按最低点矩形下料需现场裁切，生产中心会给出人工调整提示。</div>
+            </>
+          )}
           {['L', 'U', 'corner'].includes(cabinet.shape) && <NumberField label="柜体臂厚" value={Number(cabinet.shapeParams.arm ?? Math.min(cabinet.width, cabinet.depth) * 0.42)} onChange={(v) => setParam('arm', v)} />}
-          {cabinet.shape === 'bevel' && <NumberField label="切角尺寸" value={Number(cabinet.shapeParams.bevel ?? 200)} onChange={(v) => setParam('bevel', v)} />}
-          {cabinet.shape === 'arc' && <NumberField label="弧形凸出" value={Number(cabinet.shapeParams.bulge ?? 120)} onChange={(v) => setParam('bulge', v)} />}
-          {cabinet.shape === 'trapezoid' && <NumberField label="收窄量" value={Number(cabinet.shapeParams.inset ?? 120)} onChange={(v) => setParam('inset', v)} />}
+          {cabinet.shape === 'concave' && (
+            <>
+              <label className="field"><span>凹口方向</span>
+                <select data-shape-param="notchSide" value={String(cabinet.shapeParams.notchSide ?? 'front')} onChange={(e) => setParam('notchSide', e.target.value)}>
+                  <option value="front">前侧凹口</option>
+                  <option value="back">后侧凹口</option>
+                  <option value="left">左侧凹口</option>
+                  <option value="right">右侧凹口</option>
+                </select>
+              </label>
+              <div className="field-grid">
+                <NumberField label="凹口深度" value={Number(cabinet.shapeParams.notch ?? Math.min(cabinet.width, cabinet.depth) * 0.45)} onChange={(v) => setParam('notch', v)} />
+                <NumberField label="凹口宽度" value={Number(cabinet.shapeParams.notchWidth ?? cabinet.width * 0.45)} onChange={(v) => setParam('notchWidth', v)} />
+              </div>
+              <div className="field-note">凹角处自动生成上下两块凹角连接板（cornerBrace），并在需人工配钻处给出提示。</div>
+            </>
+          )}
+          {cabinet.shape === 'bevel' && (
+            <>
+              <label className="field"><span>斜角位置</span>
+                <select data-shape-param="bevelSide" value={String(cabinet.shapeParams.bevelSide ?? 'left')} onChange={(e) => setParam('bevelSide', e.target.value)}>
+                  <option value="left">左侧单斜</option>
+                  <option value="right">右侧单斜</option>
+                  <option value="both">双侧斜角</option>
+                  <option value="multi">多段斜边</option>
+                </select>
+              </label>
+              <div className="field-grid">
+                <NumberField label="切角尺寸" value={Number(cabinet.shapeParams.bevel ?? 200)} onChange={(v) => setParam('bevel', v)} />
+                {['both', 'multi'].includes(String(cabinet.shapeParams.bevelSide ?? 'left')) && (
+                  <NumberField label="第二切角尺寸" value={Number(cabinet.shapeParams.bevel2 ?? cabinet.shapeParams.bevel ?? 200)} onChange={(v) => setParam('bevel2', v)} />
+                )}
+              </div>
+            </>
+          )}
+          {cabinet.shape === 'arc' && (() => {
+            const mode = String(cabinet.shapeParams.arcMode ?? 'convex')
+            return (
+              <>
+                <label className="field"><span>弧形模式</span>
+                  <select data-shape-param="arcMode" value={mode} onChange={(e) => setParam('arcMode', e.target.value)}>
+                    <option value="convex">外凸弧形（前边外凸）</option>
+                    <option value="concave">内凹弧形（前边内凹）</option>
+                    <option value="semi">半圆弧</option>
+                    <option value="quarter">1/4 圆</option>
+                    <option value="multi">多段弧形</option>
+                    <option value="lineArc">弧直组合</option>
+                  </select>
+                </label>
+                <div className="field-grid">
+                  {['convex', 'concave', 'multi', 'lineArc'].includes(mode) && (
+                    <NumberField label="弧形凸出" value={Number(cabinet.shapeParams.bulge ?? Math.min(cabinet.width, cabinet.depth) * 0.22)} onChange={(v) => setParam('bulge', v)} />
+                  )}
+                  {mode === 'multi' && <NumberField label="第二段弧形凸出" value={Number(cabinet.shapeParams.bulge2 ?? Math.min(cabinet.width, cabinet.depth) * 0.13)} onChange={(v) => setParam('bulge2', v)} />}
+                  {mode === 'lineArc' && <NumberField label="弧直分界位置" value={Number(cabinet.shapeParams.arcSplit ?? cabinet.width * 0.45)} onChange={(v) => setParam('arcSplit', v)} />}
+                </div>
+                <div className="field-note">弧形边自动生成弧形立板（arcPanel）与弧形门板，附带弧长 / 弦长 / 弧高 / 半径参数；弧形板按展开图放样加工。</div>
+              </>
+            )
+          })()}
+          {cabinet.shape === 'trapezoid' && (
+            <>
+              <div className="field-grid">
+                <NumberField label="左侧收窄（负=加宽）" value={Number(cabinet.shapeParams.insetLeft ?? cabinet.shapeParams.inset ?? 120)} onChange={(v) => setParam('insetLeft', v)} />
+                <NumberField label="右侧收窄（负=加宽）" value={Number(cabinet.shapeParams.insetRight ?? cabinet.shapeParams.inset ?? 120)} onChange={(v) => setParam('insetRight', v)} />
+              </div>
+              <div className="button-row">
+                <button className="btn ghost small" data-trapezoid-sym onClick={() => { const b = Number(cabinet.shapeParams.inset ?? 120); updateCabinet(cabinet.id, { shapeParams: { ...cabinet.shapeParams, insetLeft: b, insetRight: b } }) }}>恢复左右对称</button>
+              </div>
+            </>
+          )}
+          {cabinet.shape === 'polygon' && (
+            <>
+              <div className="field-grid">
+                <NumberField label="边数" value={Number(cabinet.shapeParams.sides ?? 6)} step={1} min={3} max={24} suffix="边" onChange={(v) => setParam('sides', Math.round(v))} />
+                <NumberField label="旋转角" value={Number(cabinet.shapeParams.rotation ?? 0)} step={5} suffix="°" onChange={(v) => setParam('rotation', v)} />
+              </div>
+              <label className="checkbox-inline"><input type="checkbox" data-shape-param="irregular" checked={Number(cabinet.shapeParams.irregular ?? 0) > 0} onChange={(e) => setParam('irregular', e.target.checked ? 1 : 0)} /> 不规则多边形（边长 / 角度不均匀）</label>
+              <div className="field-note">默认 6 边为切角六边形；设置边数 3 ~ 24 生成任意正多边形。</div>
+            </>
+          )}
           {cabinet.shape === 'custom' && (
             <>
-              <div className="field-note">切换到「轮廓图」视图，拖动蓝色节点编辑轮廓。当前 {cabinet.outline.length} 个节点。</div>
+              <div className="field-note">当前为自定义轮廓：{cabinet.outline.length} 个节点{cabinet.contour?.segs?.some((s) => s.type) ? '，' + cabinet.contour.segs.filter((s) => s.type).length + ' 条圆弧/曲线边' : ''}。点击上方「打开异形轮廓编辑器」拖动节点、插入/删除节点、设置边长/角度/圆弧/曲线，或到「轮廓图」视图直接拖动蓝色节点。</div>
               <div className="button-row">
                 <button className="btn ghost small" onClick={() => updateCabinet(cabinet.id, { outline: addVertex(cabinet.outline, 0) })}><Plus size={13} /> 增加节点</button>
                 <button className="btn ghost small" onClick={() => updateCabinet(cabinet.id, { outline: removeVertex(cabinet.outline, 0) })}><Minus size={13} /> 删除节点</button>
               </div>
             </>
+          )}
+          {!['slopedTop', 'L', 'U', 'corner', 'concave', 'bevel', 'arc', 'trapezoid', 'polygon', 'custom'].includes(cabinet.shape) && (
+            <div className="field-note">当前为标准矩形柜体，无额外异形参数；点击上方「打开异形轮廓编辑器」可切换为凹形 / 斜角 / 梯形 / 弧形 / 多边形或自由绘制轮廓。</div>
+          )}
+          {(cabinet.manualNotes?.length ?? 0) > 0 && (
+            <div className="manual-notes" data-manual-notes={cabinet.manualNotes!.length}>
+              <strong><AlertTriangle size={13} /> 需人工调整的零件（{cabinet.manualNotes!.length}）</strong>
+              <ul>{cabinet.manualNotes!.map((n, i) => <li key={n.id + i}><span>{n.name}</span>{n.reason}</li>)}</ul>
+            </div>
           )}
         </Section>)}
 

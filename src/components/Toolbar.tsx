@@ -1,11 +1,11 @@
 import {
   ArrowLeft, Save, Undo2, Redo2, Copy, Trash2, Move3d, Rotate3d, Ruler,
   Download, Box, Home, Eye, EyeOff, Grid3x3, MessageSquarePlus,
-  MousePointer2, DoorOpen, Scissors, LayoutGrid, Factory,
+  MousePointer2, DoorOpen, Scissors, LayoutGrid, Factory, Pentagon,
 } from 'lucide-react'
 import { deleteCurrentTarget, useStore } from '../store/useStore'
 
-export function Toolbar({ onExport, onHome, onProduction }: { onExport: () => void; onHome: () => void; onProduction?: () => void }) {
+export function Toolbar({ onExport, onHome, onProduction, onOutline }: { onExport: () => void; onHome: () => void; onProduction?: () => void; onOutline?: () => void }) {
   const project = useStore((s) => s.project)
   const saving = useStore((s) => s.saving)
   const tool = useStore((s) => s.tool)
@@ -64,6 +64,7 @@ export function Toolbar({ onExport, onHome, onProduction }: { onExport: () => vo
       <div className="toolbar-right">
         <span className="desktop-hint"><Grid3x3 size={14} /> 网格捕捉 {project?.settings.snap ?? 5}mm</span>
         {onProduction && <button className="btn" data-open-production onClick={onProduction} title="专业生产中心：板件开料 / 封边 / 孔位 / 板材排版 / 加工图"><Factory size={16} /> 生产中心</button>}
+        {onOutline && <button className="btn" data-open-outline onClick={onOutline} title="异形轮廓编辑器：凹形 / 斜角 / 梯形 / 弧形 / 斜顶 / 多边形 / 自由绘制"><Pentagon size={16} /> 异形轮廓</button>}
         <button className="btn primary" onClick={onExport}><Download size={16} /> 导出</button>
       </div>
     </header>

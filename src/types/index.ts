@@ -32,6 +32,7 @@ export type CabinetShape =
   | 'L'
   | 'U'
   | 'corner'
+  | 'concave'
   | 'trapezoid'
   | 'bevel'
   | 'arc'
@@ -39,6 +40,32 @@ export type CabinetShape =
   | 'slopedTop'
   | 'irregular'
   | 'custom'
+
+/** 轮廓边类型：直线 / 圆弧 / 二次曲线 */
+export type ContourEdgeKind = 'line' | 'arc' | 'curve'
+
+/** 轮廓边参数：描述从节点 i 到节点 i+1（闭合回到 0）的边；缺省为直线 */
+export interface ContourSeg {
+  type?: ContourEdgeKind
+  /** 圆弧弧高（mm）：正值向边前进方向的右侧（逆时针轮廓的外侧）凸出，负值内凹 */
+  bulge?: number
+  /** 二次贝塞尔曲线的控制点偏移（mm，相对弦中点） */
+  ctrl?: Vec2
+}
+
+/** 参数化轮廓数据：outline 存节点，contour.segs 存每条边的曲线参数（与节点等长） */
+export interface ContourData {
+  segs: ContourSeg[]
+  /** 轮廓是否闭合（柜体轮廓始终按闭合处理；仅记录编辑状态） */
+  closed?: boolean
+}
+
+/** 需要人工确认/调整的零件说明（无法完全自动生成的特殊结构） */
+export interface ManualNote {
+  id: string
+  name: string
+  reason: string
+}
 
 export type PanelKind =
   | 'leftSide'
@@ -56,6 +83,8 @@ export type PanelKind =
   | 'toeKick'
   | 'filler'
   | 'edgePanel'
+  | 'arcPanel'
+  | 'cornerBrace'
 
 export type DoorType =
   | 'leftHinge'
@@ -145,6 +174,8 @@ export interface Panel {
   groupId?: string
   /** 自定义二维轮廓（相对板件中心，单位 mm），配合 extrudeAxis 生成真实异形几何 */
   shapePoints?: Vec2[]
+  /** 异形轮廓每条边的曲线参数（与 shapePoints 等长；缺省直线），用于输出真实弧长/曲线参数 */
+  shapeSegs?: ContourSeg[]
   extrudeAxis?: 'x' | 'y' | 'z'
   /** 挤出长度（mm）；缺省用板件厚度。弧形立板/斜顶板用方向轴与长度表达 */
   extrudeLength?: number
@@ -154,6 +185,10 @@ export interface Panel {
   boardId?: string
   /** 生产计算：四边封边覆盖（值为 EdgeBandSpec.id；null 表示不封边；未设置的边按板件类型默认规则） */
   edges?: Partial<Record<EdgeName, string | null>>
+  /** 弧形板参数：弦长 / 弧高 / 半径 / 弧长 / 是否内凹 */
+  arcInfo?: { chord: number; bulge: number; radius: number; arcLength: number; concave?: boolean }
+  /** 需要人工调整的说明（异形特殊结构） */
+  manualNote?: string
   trace?: Trace
 }
 
@@ -177,6 +212,7 @@ export interface Door {
   hingeCount?: number
   /** 异形门板轮廓（相对门板中心，mm），配合 extrudeAxis/extrudeLength 生成真实异形门板 */
   shapePoints?: Vec2[]
+  shapeSegs?: ContourSeg[]
   extrudeAxis?: 'x' | 'y' | 'z'
   extrudeLength?: number
   /** 门板轮廓是否为弧形（用于异形推拉/弧形门说明） */
@@ -365,7 +401,11 @@ export interface Cabinet {
   height: number
   depth: number
   outline: Vec2[]
-  /** 异形参数：arm=臂厚, bevel=切角, bulge=弧度, slope=斜顶落差 */
+  /** 参数化轮廓（节点在 outline，每条边的圆弧/曲线参数在 contour.segs；缺省全部为直线） */
+  contour?: ContourData
+  /** 重算输出的待人工调整零件提示（只读，由计算引擎生成） */
+  manualNotes?: ManualNote[]
+  /** 异形参数：arm=臂厚, bevel=切角, bulge=弧度, slope=斜顶落差 等 */
   shapeParams: Record<string, number | string>
   position: Vec3
   rotationY: number

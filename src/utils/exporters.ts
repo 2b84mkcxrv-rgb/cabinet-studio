@@ -229,10 +229,17 @@ function edgesText(p: ProductionPart): string {
   return p.edges.map((e) => `${EDGE_LABELS[e.edge]}:${e.banded ? e.bandName : '不封'}`).join(' / ')
 }
 
-/** 开料清单 CSV：区分成品尺寸 / 开料尺寸 / 封边后尺寸 / 封边 / 孔位数 */
+function contourTextOf(p: ProductionPart): string {
+  if (!p.contour) return ''
+  const edges = p.contour.edges.map((e) => `边${e.index + 1}:${e.type === 'line' ? '直线' : e.type === 'arc' ? '圆弧' : '曲线'} L${mm(e.length)} 角${mm(e.angle)}°${e.type === 'arc' ? ` 弧高${mm(e.bulge ?? 0)} 半径${mm(e.radius ?? 0)} 圆心角${mm(((e.sweep ?? 0) * 180) / Math.PI)}°` : ''}${e.type === 'curve' ? ` 控制点(${mm(e.ctrl?.[0] ?? 0)},${mm(e.ctrl?.[1] ?? 0)})` : ''}`).join(' | ')
+  const arc = p.arc ? `；弧形：弦长${mm(p.arc.chord)} 弧高${mm(p.arc.bulge)} 半径${mm(p.arc.radius)} 弧长${mm(p.arc.arcLength)}${p.arc.concave ? ' 内凹' : ' 外凸'}` : ''
+  return edges + arc
+}
+
+/** 开料清单 CSV */
 export function exportProductionCSV(project: Project, reportInput?: ProductionReport) {
   const { report } = reportOf(project, reportInput)
-  const header = ['柜体', '部件', '类型', '板件类别', '板材规格', '基材', '颜色', '形状', '成品长(mm)', '成品宽(mm)', '厚度(mm)', '开料长(mm)', '开料宽(mm)', '封边后长(mm)', '封边后宽(mm)', '开料余量(mm)', '封边补偿(mm)', '四边封边', '封边总长(mm)', '面积(m²)', '纹理方向', '孔位/加工数', '备注']
+  const header = ['柜体', '部件', '类型', '板件类别', '板材规格', '基材', '颜色', '形状', '成品长(mm)', '成品宽(mm)', '厚度(mm)', '开料长(mm)', '开料宽(mm)', '封边后长(mm)', '封边后宽(mm)', '开料余量(mm)', '封边补偿(mm)', '四边封边', '封边总长(mm)', '面积(m²)', '纹理方向', '孔位/加工数', '备注', '轮廓节点数', '曲线边数', '异形轮廓参数', '需人工调整']
   const lines = [header.join(',')]
   for (const p of report.parts) {
     lines.push([
@@ -242,6 +249,7 @@ export function exportProductionCSV(project: Project, reportInput?: ProductionRe
       mm(p.cut.length), mm(p.cut.width), mm(p.afterEdge.length), mm(p.afterEdge.width),
       p.allowance.cut, mm(p.allowance.edgeX), edgesText(p), mm(p.bandedLength), mm(p.area / 10000), p.grain,
       p.features.length, p.warnings.join('；'),
+      p.contour ? p.contour.vertices.length : '', p.contour ? p.contour.curveCount : '', contourTextOf(p), p.manualReason ?? '',
     ].map(csvCell).join(','))
   }
   downloadBlob('\ufeff' + lines.join('\n'), `${project.name}-开料清单.csv`, 'text/csv;charset=utf-8')

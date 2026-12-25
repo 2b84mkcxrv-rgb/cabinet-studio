@@ -63,13 +63,14 @@ export const SHAPES: Array<{ id: CabinetShape; name: string; desc: string }> = [
   { id: 'L', name: 'L 型柜体', desc: '双面转角布局' },
   { id: 'U', name: 'U 型柜体', desc: '三面围合布局' },
   { id: 'corner', name: '转角柜', desc: '转角连接专用' },
-  { id: 'trapezoid', name: '梯形柜', desc: '前窄后宽' },
-  { id: 'bevel', name: '斜角柜', desc: '切角处理' },
-  { id: 'arc', name: '弧形柜', desc: '弧形前脸' },
-  { id: 'polygon', name: '多边形柜', desc: '六边形轮廓' },
-  { id: 'slopedTop', name: '斜顶柜', desc: '顶部斜坡' },
-  { id: 'irregular', name: '不规则异形', desc: '自由多边形' },
-  { id: 'custom', name: '自定义轮廓', desc: '拖动节点编辑' },
+  { id: 'concave', name: '凹形柜', desc: '内凹多边形 · 凹角/多转折' },
+  { id: 'trapezoid', name: '梯形柜', desc: '前窄/前宽 · 左右不对称' },
+  { id: 'bevel', name: '斜角柜', desc: '单侧/双侧/多段斜角' },
+  { id: 'arc', name: '弧形柜', desc: '外凸/内凹/半圆/1/4 圆/多段弧' },
+  { id: 'polygon', name: '多边形柜', desc: '五/六/八边形 · 自定义边数' },
+  { id: 'slopedTop', name: '斜顶柜', desc: '单侧/双侧/多段 · 按屋顶轮廓' },
+  { id: 'irregular', name: '不规则异形', desc: '自由多边形（含不规则凹形）' },
+  { id: 'custom', name: '自定义轮廓', desc: '异形轮廓编辑器 · 参数化节点/圆弧' },
 ]
 
 export const HARDWARE_CATALOG: Array<{ type: HardwareType; name: string; group: string }> = [

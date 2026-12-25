@@ -49,6 +49,9 @@ interface StudioState {
   toast: string | null
   /** 删除弹窗是否打开：可选择删除部分结构或整个柜体 */
   deleteOpen: boolean
+  /** 异形轮廓编辑器是否打开 */
+  outlineOpen: boolean
+  setOutlineOpen: (open: boolean) => void
   /** 选择目标：part=点击选部件，whole=点击选整个柜体（改色/删除/切割等作用于整柜） */
   selectScope: SelectScope
   /** 加板工具添加的板件类型 */
@@ -265,6 +268,7 @@ export const useStore = create<StudioState>((set, get) => ({
   saving: false,
   toast: null,
   deleteOpen: false,
+  outlineOpen: false,
   selectScope: 'part',
   addKind: 'shelf',
   fitResult: null,
@@ -433,6 +437,7 @@ export const useStore = create<StudioState>((set, get) => ({
     set({ deleteOpen: true })
   },
   closeDeleteDialog: () => set({ deleteOpen: false }),
+  setOutlineOpen: (open) => set({ outlineOpen: open }),
   removeItems: (cabinetId, items) => {
     if (!items.length) return
     const parts = new Set(items.filter((i) => i.kind === 'panel').map((i) => i.id))

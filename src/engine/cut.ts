@@ -37,6 +37,7 @@ export interface CutResult {
 /** 可被切割的板件种类：抽屉内部板件、门板不参与（避免破坏抽屉/门板结构） */
 const CUTTABLE_KINDS = new Set<Panel['kind']>([
   'leftSide', 'rightSide', 'top', 'bottom', 'back', 'fixedShelf', 'adjustableShelf', 'divider', 'toeKick', 'filler', 'edgePanel',
+  'arcPanel', 'cornerBrace',
 ])
 
 const AXIS: Record<CutPlane, { u: 0 | 2; v: 1 | 2 }> = {

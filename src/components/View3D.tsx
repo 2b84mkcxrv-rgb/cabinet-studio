@@ -291,6 +291,12 @@ function DoorMesh({ door, materials, wireframe, selected, onSelect, cabinet }: P
   const t = mmToM(door.thickness)
   const isVertical = door.type === 'liftUp' || door.type === 'flipDown'
   const hingeSign = door.hingeSide === 'left' ? 1 : -1
+  // 异形/弧形门板：真实轮廓挤出几何（斜角/梯形/弧形/不规则门板）
+  const geometry = useMemo(() => {
+    if (!door.shapePoints?.length) return null
+    return makeExtrudeGeometry(door.shapePoints, door.extrudeLength ?? door.thickness, door.extrudeAxis ?? 'z')
+  }, [door.shapePoints, door.thickness, door.extrudeAxis, door.extrudeLength])
+  useEffect(() => () => geometry?.dispose(), [geometry])
 
   useFrame((_, delta) => {
     if (!pivot.current) return
@@ -317,7 +323,7 @@ function DoorMesh({ door, materials, wireframe, selected, onSelect, cabinet }: P
           castShadow
           receiveShadow
         >
-          <boxGeometry args={[w, h, t]} />
+          {geometry ? <primitive object={geometry} attach="geometry" /> : <boxGeometry args={[w, h, t]} />}
           <meshStandardMaterial {...mat} />
           {selected && <Edges color="#4da3ff" threshold={15} />}
         </mesh>

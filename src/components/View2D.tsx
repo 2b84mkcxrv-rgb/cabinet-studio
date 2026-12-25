@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Annotation, Cabinet, Door, Panel, Vec2, Vec3, ViewMode } from '../types'
 import { outlineBounds } from '../engine/geometry'
+import { flattenContour } from '../engine/contour'
 import { annotationText, charWidthEm, resolveAnnotation, wrapAnnotationText } from '../engine/annotations'
 import { resizeBox, resizeCabinetBox } from '../engine/edit'
 import { countCutPieces } from '../engine/cut'
@@ -20,6 +21,7 @@ const KIND_COLOR: Record<string, string> = {
   back: '#b8a68c', fixedShelf: '#e0c9a4', adjustableShelf: '#e8d6b4', divider: '#d0b38b',
   door: '#9fb6c9', drawerFront: '#a8bccb', drawerSide: '#d9c4a4', drawerBottom: '#e3d1b2',
   toeKick: '#8a8f96', filler: '#cfcfcf', edgePanel: '#d9b98c',
+  arcPanel: '#d9b98c', cornerBrace: '#c2a97f',
 }
 
 interface AxisView {
@@ -608,6 +610,21 @@ export function View2D({ view }: Props) {
             const isSel = selection?.id === p.id
             const isPartSel = isSel && selection?.kind === 'panel'
             const drawerId = p.kind === 'drawerFront' ? p.groupId : undefined
+            // 异形板件（异形顶底板/层板/连接板/斜顶封板/弧形板）：按真实轮廓多边形绘制，而不是外接矩形
+            const poly = (() => {
+              if (!p.shapePoints || p.shapePoints.length < 3) return null
+              const noRotY = Math.abs(p.rotation[1]) < 1e-4
+              if (view === 'top' || view === 'outline') {
+                if (!(p.extrudeAxis === 'y' || ['top', 'bottom', 'fixedShelf', 'adjustableShelf', 'cornerBrace'].includes(p.kind))) return null
+                if (!noRotY || Math.abs(p.rotation[0]) > 1e-4) return null
+                return p.shapePoints.map(([lx, lz]) => toSvg(c.position[0] + p.position[0] + lx, c.position[2] + p.position[2] + lz).join(',')).join(' ')
+              }
+              if (view === 'front' || view === 'structure') {
+                if (p.extrudeAxis !== 'z' || !noRotY || Math.abs(p.rotation[0]) > 1e-4) return null
+                return p.shapePoints.map(([lx, ly]) => toSvg(c.position[0] + p.position[0] + lx, c.position[1] + (c.height - (p.position[1] + ly))).join(',')).join(' ')
+              }
+              return null
+            })()
             return (
               <g key={key} data-part-id={p.id} data-part-kind="panel"
                 onPointerDown={(e) => startMove(e, c, 'panel', p.id, p.position)}
@@ -624,9 +641,11 @@ export function View2D({ view }: Props) {
                 }}
                 onDoubleClick={(e) => { if (drawerId) { e.stopPropagation(); toggleDrawer(c.id, drawerId) } }}
                 className="svg-part">
-                <rect x={rx} y={ry} width={r.w} height={r.h} fill={color} stroke={isPartSel ? '#2f7de1' : (tool === 'openclose' && drawerId ? '#2f7de1' : '#8b939d')} strokeWidth={isPartSel ? 2 : (tool === 'openclose' && drawerId ? 1.4 : 0.7)} opacity={p.visible ? 1 : 0.25} />
-                {view === 'structure' && r.w > fs * 7 && r.h > fs * 1.7 && <text x={rx + r.w / 2} y={ry + r.h / 2 + fs * 0.26} textAnchor="middle" fontSize={fs * 0.72} fill="#3a3a3a">{p.name}</text>}
-                {isPartSel && kindSelectable(p) && (overlayHandles.push(<g key={`ph-${p.id}`}>{partHandles(c, 'panel', p.id, p.size, p.position, { x: rx, y: ry, w: r.w, h: r.h })}</g>), null)}
+                {poly
+                  ? <polygon points={poly} fill={color} stroke={isPartSel ? '#2f7de1' : (tool === 'openclose' && drawerId ? '#2f7de1' : '#8b939d')} strokeWidth={isPartSel ? 2 : (tool === 'openclose' && drawerId ? 1.4 : 0.7)} opacity={p.visible ? 1 : 0.25} />
+                  : <rect x={rx} y={ry} width={r.w} height={r.h} fill={color} stroke={isPartSel ? '#2f7de1' : (tool === 'openclose' && drawerId ? '#2f7de1' : '#8b939d')} strokeWidth={isPartSel ? 2 : (tool === 'openclose' && drawerId ? 1.4 : 0.7)} opacity={p.visible ? 1 : 0.25} />}
+                {view === 'structure' && !poly && r.w > fs * 7 && r.h > fs * 1.7 && <text x={rx + r.w / 2} y={ry + r.h / 2 + fs * 0.26} textAnchor="middle" fontSize={fs * 0.72} fill="#3a3a3a">{p.name}</text>}
+                {isPartSel && !poly && kindSelectable(p) && (overlayHandles.push(<g key={`ph-${p.id}`}>{partHandles(c, 'panel', p.id, p.size, p.position, { x: rx, y: ry, w: r.w, h: r.h })}</g>), null)}
               </g>
             )
           }
@@ -639,10 +658,16 @@ export function View2D({ view }: Props) {
             // 实心门板不透明显示，保证 2D 颜色与所选颜色一致；玻璃门按材质透明度透出内部结构
             const doorOpacity = dm.opacity < 1 ? Math.max(0.35, dm.opacity + 0.25) : 1
             const isSel = selection?.kind === 'door' && selection.id === d.id
-            return <g key={d.id} data-door-id={d.id} data-open={d.isOpen ? '1' : '0'} onPointerDown={(e) => startMove(e, c, 'door', d.id, d.position)} onClick={(e) => pickPart(c, e, 'door', d.id)}
+            // 异形/弧形门板：俯视图按真实门板轮廓绘制
+            const doorPoly = d.shapePoints && d.shapePoints.length >= 3 && (view === 'top' || view === 'outline') && d.extrudeAxis === 'y' && Math.abs(d.rotation[1]) < 1e-4
+              ? d.shapePoints.map(([lx, lz]) => toSvg(c.position[0] + d.position[0] + lx, c.position[2] + d.position[2] + lz).join(',')).join(' ')
+              : null
+            return <g key={d.id} data-door-id={d.id} data-open={d.isOpen ? '1' : '0'} data-door-shape={doorPoly ? 'polygon' : 'rect'} onPointerDown={(e) => startMove(e, c, 'door', d.id, d.position)} onClick={(e) => pickPart(c, e, 'door', d.id)}
               onDoubleClick={(e) => { e.stopPropagation(); toggleDoor(c.id, d.id) }}>
-              <rect x={rx} y={ry} width={r.w} height={r.h} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />
-              <line x1={rx} y1={ry + r.h / 2} x2={rx + r.w} y2={ry + r.h / 2} stroke="#7c8794" strokeWidth="0.6" />
+              {doorPoly
+                ? <polygon points={doorPoly} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />
+                : <rect x={rx} y={ry} width={r.w} height={r.h} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />}
+              {!doorPoly && <line x1={rx} y1={ry + r.h / 2} x2={rx + r.w} y2={ry + r.h / 2} stroke="#7c8794" strokeWidth="0.6" />}
               <text x={rx + r.w / 2} y={ry + fs * 1.05} textAnchor="middle" fontSize={fs * 0.78} fill="#33506e">门{i + 1}{d.isOpen ? ' · 已打开' : ''}</text>
               {isSel && (overlayHandles.push(<g key={`dh-${d.id}`}>{partHandles(c, 'door', d.id, d.size, d.position, { x: rx, y: ry, w: r.w, h: r.h })}</g>), null)}
             </g>
@@ -729,8 +754,13 @@ export function View2D({ view }: Props) {
               {c.panels.filter((p) => view !== 'top' || p.extrudeAxis === 'y' || p.kind === 'bottom' || p.kind === 'top').map((p, i) => drawPart(p, p.id + i))}
               {view === 'outline' && !c.freeform && (
                 <g>
-                  <polygon points={c.outline.map(([x, z]) => toSvg(c.position[0] + x, c.position[2] + z).join(',')).join(' ')}
+                  <polygon points={flattenContour(c.outline, c.contour?.segs, 16).map(([x, z]) => toSvg(c.position[0] + x, c.position[2] + z).join(',')).join(' ')}
                     fill="#dce9f7" fillOpacity="0.5" stroke="#2f7de1" strokeWidth="1.5" />
+                  {c.contour?.segs?.some((sg) => sg.type === 'arc' || sg.type === 'curve') && (
+                    <text x={ox + c.width / 2} y={oy - fs * 2.6} textAnchor="middle" fontSize={fs * 0.8} fill="#2f7de1">
+                      含 {c.contour.segs.filter((sg) => sg.type === 'arc' || sg.type === 'curve').length} 条曲线边（圆弧/曲线按参数展平显示）
+                    </text>
+                  )}
                   {c.outline.map(([x, z], i) => {
                     const [vx, vy] = toSvg(c.position[0] + x, c.position[2] + z)
                     return <circle key={i} cx={vx} cy={vy} r={6} fill="#2f7de1" stroke="#fff" strokeWidth="2" className="outline-vertex"

@@ -171,7 +171,7 @@ export function LibraryPanel() {
             <div className="lib-hint">{realCabinet ? '修改当前柜体轮廓' : cabinet?.freeform ? '自由拼装区没有整柜轮廓，请选择普通柜体' : '请先选择一个柜体'}</div>
             {SHAPES.map((s) => (
               <button key={s.id} disabled={!realCabinet} className={`lib-item ${realCabinet?.shape === s.id ? 'active' : ''}`}
-                onClick={() => realCabinet && updateCabinet(realCabinet.id, { shape: s.id, outline: [] })}>
+                onClick={() => realCabinet && updateCabinet(realCabinet.id, { shape: s.id, outline: [], contour: undefined })}>
                 <span className="lib-item-icon"><Layers size={17} /></span>
                 <span className="lib-item-main"><strong>{s.name}</strong><small>{s.desc}</small></span>
               </button>

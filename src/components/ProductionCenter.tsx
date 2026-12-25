@@ -398,7 +398,7 @@ export function ProductionCenter({ onClose }: { onClose: () => void }) {
                         <tr key={`${p.cabinetId}:${p.id}`} className={currentPart?.id === p.id ? 'active' : ''} data-part-id={p.id}
                           onClick={() => { setPanelId(p.id); setSelectedFeatureId(null) }}>
                           <td><strong>{p.cabinetName}</strong><br /><small>{p.name}</small></td>
-                          <td>{p.origin === 'door' ? '门板' : '板件'}{p.shape === 'polygon' && <span className="prod-tag">异形</span>}</td>
+                          <td>{p.origin === 'door' ? '门板' : '板件'}{p.shape === 'polygon' && <span className="prod-tag">异形 · {p.pointCount}节点</span>}</td>
                           <td>{p.boardName}<br /><small>基材 {p.boardMaterial} · {p.finished.thickness}mm</small></td>
                           <td className="mono">{fmt(p.finished.length)} × {fmt(p.finished.width)} × {p.finished.thickness}</td>
                           <td className="mono">{fmt(p.cut.length)} × {fmt(p.cut.width)}</td>
@@ -831,6 +831,25 @@ export function ProductionCenter({ onClose }: { onClose: () => void }) {
                         <div>{currentPart.polygon.map(([u, v], i) => `P${i + 1}(${fmt(u)}, ${fmt(v)})`).join('  ')}</div>
                       </div>
                     )}
+                    {currentPart.arc && (
+                      <div className="polygon-coords" data-part-arc>
+                        <strong>弧形参数：</strong>
+                        <div>弦长 {fmt(currentPart.arc.chord)} mm · 弧高 {fmt(currentPart.arc.bulge)} mm · 半径 {fmt(currentPart.arc.radius)} mm · 弧长 {fmt(currentPart.arc.arcLength)} mm{currentPart.arc.concave ? ' · 内凹' : ' · 外凸'}</div>
+                      </div>
+                    )}
+                    {currentPart.contour && (
+                      <div className="polygon-coords" data-part-contour-edges>
+                        <strong>轮廓几何（{currentPart.contour.vertices.length} 节点 · {currentPart.contour.edges.length} 边 · 曲线边 {currentPart.contour.curveCount} 条 · 周长 {fmt(currentPart.contour.perimeter)} mm）：</strong>
+                        {currentPart.contour.edges.map((e) => (
+                          <div key={e.index}>
+                            边{e.index + 1}（{fmt(e.from[0])},{fmt(e.from[1])} → {fmt(e.to[0])},{fmt(e.to[1])}）：{e.type === 'line' ? '直线' : e.type === 'arc' ? '圆弧' : '曲线'} 长={fmt(e.length)} 方向角={fmt(e.angle)}°{e.type === 'arc' ? ` 弧高=${fmt(e.bulge ?? 0)} 半径=${fmt(e.radius ?? 0)} 圆心角=${fmt((e.sweep ?? 0) * 180 / Math.PI)}°` : ''}{e.type === 'curve' ? ` 控制点偏移=(${fmt(e.ctrl?.[0] ?? 0)}, ${fmt(e.ctrl?.[1] ?? 0)})` : ''}
+                          </div>
+                        ))}
+                        <div>节点内角：{currentPart.contour.vertices.map((v) => `P${v.index + 1}(${fmt(v.x)},${fmt(v.y)}) ${fmt(v.interior)}°${v.convex ? '' : '凹'}`).join('  ')}</div>
+                        {currentPart.contour.hasSelfIntersection && <div style={{ color: '#ff8080' }}>警告：轮廓存在自相交，请回到异形轮廓编辑器修正</div>}
+                      </div>
+                    )}
+                    {currentPart.manualReason && <div className="prod-note warn" data-part-manual-reason><AlertTriangle size={13} /> 需人工调整：{currentPart.manualReason}</div>}
                     {currentPart.needsManual && <div className="prod-note warn"><AlertTriangle size={13} /> 该板件为异形/特殊结构，请按完整轮廓加工；非常规连接请进入高级编辑模式人工确认。</div>}
                     <div className="prod-scroll feature-schedule">
                       <table className="prod-table">

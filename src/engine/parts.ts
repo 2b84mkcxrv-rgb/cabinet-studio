@@ -1,4 +1,4 @@
-import type { Door, Panel, PanelKind, Vec2, Vec3 } from '../types'
+import type { ContourSeg, Door, Panel, PanelKind, Vec2, Vec3 } from '../types'
 
 /**
  * 板件「正面（加工面）」坐标系约定：
@@ -19,6 +19,8 @@ export interface FaceDims {
   thickness: number
   /** 异形板件：相对正面左下角的完整轮廓坐标（mm） */
   polygon?: Vec2[]
+  /** 异形轮廓每条边的曲线参数（与 polygon 等长；缺省直线） */
+  polygonSegs?: ContourSeg[]
   polygonArea?: number
   polygonPerimeter?: number
   /** 异形板件沿厚度方向的总长（如异形立板沿高度挤出时为高度） */
@@ -70,6 +72,21 @@ export function polygonPerimeter2(points: Vec2[]): number {
 export function panelFaceDims(panel: Panel): FaceDims {
   const kindAxis = faceAxisOf(panel.kind)
   const t = panel.thickness
+  if (panel.kind === 'arcPanel' && panel.shapePoints && panel.shapePoints.length >= 3) {
+    // 弧形立板：按「弧长展开 × 高度」输出展开图（真实加工按弧形放样）
+    const h = panel.extrudeLength ?? panel.size[1]
+    const len = panel.arcInfo ? panel.arcInfo.arcLength : Math.max(panel.size[0], panel.size[2])
+    return {
+      axis: 'z',
+      length: len,
+      width: h,
+      thickness: t,
+      polygon: [[0, 0], [len, 0], [len, h], [0, h]],
+      polygonArea: len * h,
+      polygonPerimeter: 2 * (len + h),
+      extrudeLength: panel.extrudeLength,
+    }
+  }
   if (panel.shapePoints && panel.shapePoints.length >= 3) {
     const bb = bbox2(panel.shapePoints)
     const axis: FaceAxis = panel.extrudeAxis === 'y' ? 'y' : panel.extrudeAxis === 'x' ? 'x' : kindAxis
@@ -79,6 +96,7 @@ export function panelFaceDims(panel: Panel): FaceDims {
       width: Math.max(bb.height, panel.size[2]),
       thickness: t,
       polygon: panel.shapePoints.map(([x, y]) => [x - bb.minX, y - bb.minY] as Vec2),
+      polygonSegs: panel.shapeSegs,
       polygonArea: polygonArea2(panel.shapePoints),
       polygonPerimeter: polygonPerimeter2(panel.shapePoints),
       extrudeLength: panel.extrudeLength,
@@ -89,8 +107,21 @@ export function panelFaceDims(panel: Panel): FaceDims {
   return { axis: kindAxis, length: panel.size[0], width: panel.size[1], thickness: t }
 }
 
-/** 门板正面尺寸（门板正面为 宽度×高度） */
+/** 门板正面尺寸（门板正面为 宽度×高度）；异形门板带真实轮廓 */
 export function doorFaceDims(door: Door): FaceDims {
+  if (door.shapePoints && door.shapePoints.length >= 3) {
+    const bb = bbox2(door.shapePoints)
+    return {
+      axis: 'z',
+      length: Math.max(bb.width, door.size[0]),
+      width: Math.max(bb.height, door.size[1]),
+      thickness: door.thickness,
+      polygon: door.shapePoints.map(([x, y]) => [x - bb.minX, y - bb.minY] as Vec2),
+      polygonSegs: door.shapeSegs,
+      polygonArea: polygonArea2(door.shapePoints),
+      polygonPerimeter: polygonPerimeter2(door.shapePoints),
+    }
+  }
   return { axis: 'z', length: door.size[0], width: door.size[1], thickness: door.thickness }
 }
 

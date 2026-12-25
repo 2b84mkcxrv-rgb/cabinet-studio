@@ -110,6 +110,7 @@ try {
   const dl = await grabDownload(page, () => page.locator('.prod-pane[data-pane="overview"] button', { hasText: '开料清单 CSV' }).click())
   assert(dl.name.endsWith('.csv'), `开料清单文件名异常：${dl.name}`)
   assert(dl.content.includes('成品长(mm)') && dl.content.includes('开料长(mm)') && dl.content.includes('封边后长(mm)') && dl.content.includes('四边封边'), '开料清单 CSV 缺少成品/开料/封边后/封边列')
+  assert(dl.content.includes('轮廓节点数') && dl.content.includes('曲线边数') && dl.content.includes('异形轮廓参数') && dl.content.includes('需人工调整'), '开料清单 CSV 缺少异形轮廓参数列')
   const dlLines = dl.content.trim().split(/\r?\n/).length
   assert(dlLines > 20, `开料清单 CSV 行数不足：${dlLines}`)
   log(`开料清单 CSV 导出正常：${dl.name}，${dlLines} 行`)

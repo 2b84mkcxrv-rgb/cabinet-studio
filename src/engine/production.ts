@@ -1,8 +1,9 @@
 import type {
-  BoardSpec, Cabinet, Door, DoorCover, EdgeBandSpec, EdgeName, MachiningFeature, Panel, PanelKind, ProductionSettings, Vec2,
+  BoardSpec, Cabinet, ContourSeg, Door, DoorCover, EdgeBandSpec, EdgeName, MachiningFeature, Panel, PanelKind, ProductionSettings, Vec2,
 } from '../types'
 import { EDGE_NAMES, normalizeProductionSettings } from '../data/production'
 import { doorFaceDims, panelFaceDims, polygonArea2, polygonPerimeter2, type FaceAxis } from './parts'
+import { contourMetrics, type ContourMetrics } from './contour'
 import { applyFeatureOverrides, generateCabinetFeatures } from './features'
 
 export interface EdgeProduction {
@@ -50,6 +51,18 @@ export interface ProductionPart {
   warnings: string[]
   /** 异形/特殊结构需人工确认加工（高级编辑提示） */
   needsManual?: boolean
+  /** 人工调整原因（异形板件/弧形板/凹角连接件等） */
+  manualReason?: string
+  /** 异形轮廓几何信息：每条边的边长/方向角/曲线参数、每个节点的坐标/内角、周长、曲线边数 */
+  contour?: {
+    edges: Array<{ index: number; from: Vec2; to: Vec2; type: 'line' | 'arc' | 'curve'; length: number; angle: number; bulge?: number; radius?: number; sweep?: number; ctrl?: Vec2 }>
+    vertices: Array<{ index: number; x: number; y: number; interior: number; convex: boolean }>
+    perimeter: number
+    curveCount: number
+    hasSelfIntersection: boolean
+  }
+  /** 弧形板参数（弧长/弦长/弧高/半径） */
+  arc?: { chord: number; bulge: number; radius: number; arcLength: number; concave?: boolean }
 }
 
 export interface ProductionReport {
@@ -77,6 +90,8 @@ export const DEFAULT_EDGE_RULES: Record<string, EdgeName[]> = {
   toeKick: ['back'],
   filler: ['front', 'back', 'left', 'right'],
   edgePanel: ['front', 'back', 'left', 'right'],
+  arcPanel: ['front', 'back', 'left', 'right'],
+  cornerBrace: [],
 }
 
 export function effectiveDoorCover(cabinet: Cabinet, production?: ProductionSettings): DoorCover {
@@ -122,6 +137,35 @@ function edgeLengthOf(edge: EdgeName, length: number, width: number): number {
 }
 
 const round1 = (v: number) => Math.round(v * 10) / 10
+
+function contourInfoOf(polygon: Vec2[] | undefined, segs?: ContourSeg[]): ProductionPart['contour'] | undefined {
+  if (!polygon || polygon.length < 3) return undefined
+  const m: ContourMetrics = contourMetrics(polygon, segs)
+  return {
+    edges: m.edges.map((e) => ({
+      index: e.index,
+      from: [round1(e.from[0]), round1(e.from[1])] as Vec2,
+      to: [round1(e.to[0]), round1(e.to[1])] as Vec2,
+      type: e.type,
+      length: round1(e.length),
+      angle: Math.round(e.angle * 10) / 10,
+      bulge: e.bulge !== undefined ? round1(e.bulge) : undefined,
+      radius: e.radius !== undefined ? round1(e.radius) : undefined,
+      sweep: e.sweep !== undefined ? Math.round(e.sweep * 10) / 10 : undefined,
+      ctrl: e.ctrl,
+    })),
+    vertices: m.vertices.map((v) => ({
+      index: v.index,
+      x: round1(v.point[0]),
+      y: round1(v.point[1]),
+      interior: Math.round(v.interior * 10) / 10,
+      convex: v.convex,
+    })),
+    perimeter: round1(m.perimeter),
+    curveCount: m.edges.filter((e) => e.type !== 'line').length,
+    hasSelfIntersection: m.issues.some((i) => i.code === 'selfIntersect'),
+  }
+}
 
 export function buildPartDimensions(args: {
   length: number; width: number; thickness: number
@@ -171,11 +215,21 @@ export function computePartProduction(
   const warnings: string[] = []
   let bandedLength = edges.filter((e) => e.banded).reduce((s, e) => s + e.length, 0)
   let area = dims.length * dims.width
+  let manualReason: string | undefined = panel.manualNote
+  const contour = contourInfoOf(polygon, dims.polygonSegs)
   if (polygon && polygon.length >= 3) {
     area = dims.polygonArea ?? polygonArea2(polygon)
     if (DEFAULT_EDGE_RULES[panel.kind]?.length) bandedLength = dims.polygonPerimeter ?? polygonPerimeter2(polygon)
-    warnings.push(`异形板件：共 ${polygon.length} 个轮廓节点，请按完整轮廓坐标加工`)
+    if (panel.kind === 'arcPanel' && panel.arcInfo) {
+      const a = panel.arcInfo
+      warnings.push(`弧形板：展开弧长 ${round1(a.arcLength)}mm，弦长 ${round1(a.chord)}mm，弧高 ${round1(a.bulge)}mm，半径 ${round1(a.radius)}mm，按弧形展开图放样加工`)
+      manualReason = panel.manualNote ?? '弧形板需弧形放样加工'
+    } else {
+      warnings.push(`异形板件：共 ${polygon.length} 个轮廓节点${contour && contour.curveCount ? `（含 ${contour.curveCount} 条曲线边）` : ''}，请按完整轮廓坐标加工`)
+      if (!manualReason) manualReason = '异形板件：需按完整轮廓坐标加工并人工确认'
+    }
   }
+  if (contour?.hasSelfIntersection) warnings.push('轮廓存在自相交，请返回异形轮廓编辑器修正')
   if (!panel.visible) warnings.push('板件已隐藏，仍计入生产清单')
   return {
     id: panel.id,
@@ -201,6 +255,9 @@ export function computePartProduction(
     features,
     warnings,
     needsManual: polygon && polygon.length >= 3 ? true : undefined,
+    manualReason: polygon && polygon.length >= 3 ? manualReason : undefined,
+    contour,
+    arc: panel.kind === 'arcPanel' && panel.arcInfo ? { ...panel.arcInfo } : undefined,
   }
 }
 
@@ -214,10 +271,20 @@ export function computeDoorProduction(
     length: dims.length, width: dims.width, thickness: dims.thickness, edges, allowances: production.allowances,
   })
   const warnings: string[] = []
+  const polygon = dims.polygon
+  const contour = contourInfoOf(polygon, dims.polygonSegs)
+  let area = dims.length * dims.width
+  let bandedLength = edges.filter((e) => e.banded).reduce((s, e) => s + e.length, 0)
+  if (polygon && polygon.length >= 3) {
+    area = dims.polygonArea ?? polygonArea2(polygon)
+    bandedLength = dims.polygonPerimeter ?? polygonPerimeter2(polygon)
+    warnings.push(`异形门板：共 ${polygon.length} 个轮廓节点，请按完整轮廓坐标加工`)
+  }
   if (door.thickness < production.hinge.minThickness || door.thickness > production.hinge.maxThickness) {
     warnings.push(`门板厚 ${door.thickness}mm 超出铰链适用厚度 ${production.hinge.minThickness}~${production.hinge.maxThickness}mm，请核对铰链型号`)
   }
   if (door.type === 'sliding') warnings.push('推拉门：按单扇门板开料，轨道重叠量请在安装时核对')
+  if (door.curved) warnings.push('弧形门板：按弧形轮廓/弧长展开加工，铰链位置与拉直器需现场核对')
   return {
     id: door.id,
     origin: 'door',
@@ -230,15 +297,21 @@ export function computeDoorProduction(
     boardName: board.name,
     boardMaterial: board.material,
     boardColor: board.color,
-    shape: 'rect',
+    shape: polygon && polygon.length >= 3 ? 'polygon' : 'rect',
+    polygon,
+    pointCount: polygon?.length,
     axis: 'z',
     ...dimsCalc,
     edges,
-    bandedLength: round1(edges.filter((e) => e.banded).reduce((s, e) => s + e.length, 0)),
-    area: round1((dims.length * dims.width) / 100),
+    bandedLength: round1(bandedLength),
+    area: round1(area / 100),
     grain: board.grainDir,
     features,
     warnings,
+    needsManual: polygon && polygon.length >= 3 ? true : undefined,
+    manualReason: polygon && polygon.length >= 3 ? (door.curved ? '弧形门板：按弧形轮廓加工并核对铰链/拉直器' : '异形门板：按完整轮廓坐标加工并人工确认') : undefined,
+    contour,
+    arc: door.curved ? { chord: Math.max(0, dims.length), bulge: 0, radius: 0, arcLength: dims.length } : undefined,
   }
 }
 
@@ -261,7 +334,13 @@ export function computeProduction(cabinets: Cabinet[], productionInput?: Product
       const part = computeDoorProduction(cab, d, production, feats)
       cabParts.push(part)
     }
-    const cabWarnings = cabParts.flatMap((p) => p.warnings.filter((w) => w.startsWith('门板厚')).map((w) => `${cab.name} · ${p.name}：${w}`))
+    const cabWarnings = cabParts.flatMap((p) => p.warnings
+      .filter((w) => w.startsWith('门板厚') || w.startsWith('轮廓存在自相交') || w.startsWith('弧形板'))
+      .map((w) => `${cab.name} · ${p.name}：${w}`))
+    for (const note of cab.manualNotes ?? []) {
+      const label = `${cab.name} · ${note.name}：${note.reason}`
+      if (!allWarnings.includes(label)) allWarnings.push(label)
+    }
     parts.push(...cabParts)
     perCabinet[cab.id] = { parts: cabParts, warnings: cabWarnings }
     allWarnings.push(...cabWarnings)
