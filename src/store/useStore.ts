@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type {
-  AddBoardKind, Annotation, AnnotationTarget, Cabinet, Door, Drawer, Hardware, Material, Panel, Project, ProjectMeta, SelectScope, ToolMode, Vec3, ViewMode,
+  AddBoardKind, Annotation, AnnotationTarget, Cabinet, Door, Drawer, Hardware, HardwareProduct, Material, Panel, Project, ProjectMeta, SelectScope, ToolMode, Vec3, ViewMode,
 } from '../types'
 import { DEFAULT_MATERIALS } from '../data/materials'
 import { calculateCabinet } from '../engine/calc'
@@ -10,7 +10,24 @@ import { createFreeBoard, createManualBoard } from '../engine/edit'
 import { defaultAnnotationPlacement, findTargetCenter, normalizeAnnotations } from '../engine/annotations'
 import { createCabinet, createFreeform, createHardware, createProject, uid } from '../data/factory'
 import type { CatalogItem } from '../data/catalog'
+import { createDefaultHardwareProducts, findHardwareProduct, LEGACY_HARDWARE_PRODUCT } from '../data/hardwareProducts'
+import {
+  buildDrawerFromProduct, buildHardwareInstance, checkHardwareFit, hardwareOpenTarget, importHardwareProductsJson,
+  legacyProductId, normalizeHardwareProducts, resolveFinish, serializeHardwareProducts, upgradeCabinetHardware, validateHardwareProduct,
+} from '../engine/hardware'
+import type { FitResult } from '../engine/hardware'
 import { deleteProject, duplicateProject, listProjects, loadProject, saveProject } from '../db'
+
+const LEGACY_TYPES_FOR_PRODUCT: Record<string, Hardware['type'][]> = {}
+for (const [type, pid] of Object.entries(LEGACY_HARDWARE_PRODUCT)) {
+  if (!pid) continue
+  ;(LEGACY_TYPES_FOR_PRODUCT[pid] ??= []).push(type as Hardware['type'])
+}
+
+function productMotionMax(prod: HardwareProduct, d: Drawer): number {
+  if (prod.motion.range > 0) return prod.motion.range
+  return Math.max(60, d.size[2] * 0.9)
+}
 
 type PartKind = 'panel' | 'door' | 'drawer' | 'hardware' | 'annotation'
 interface Selection { kind: PartKind; id: string }
@@ -35,6 +52,8 @@ interface StudioState {
   selectScope: SelectScope
   /** 加板工具添加的板件类型 */
   addKind: AddBoardKind
+  /** 最近一次五金适配检查结果（不满足条件时用于弹窗说明原因） */
+  fitResult: FitResult | null
 
   init: () => Promise<void>
   newProject: (name?: string) => void
@@ -96,6 +115,25 @@ interface StudioState {
   addHardware: (cabinetId: string, type: Hardware['type']) => void
   updateHardware: (cabinetId: string, id: string, patch: Partial<Hardware>) => void
   removeHardware: (cabinetId: string, id: string) => void
+  /**
+   * 安装参数化五金产品：先做适配检查（柜宽/深/高、安装净空、隔板/门板/抽屉冲突、活动范围碰撞）。
+   * 有错误时默认拒绝安装并把原因写入 fitResult / toast；force=true 时强制安装并保留提示。
+   * 抽屉类产品会生成真实 Drawer；水槽/拉篮等生成带 productId 的 Hardware 实例。
+   */
+  addHardwareProduct: (cabinetId: string, productId: string, options?: { force?: boolean }) => { ok: boolean; id?: string; kind?: 'hardware' | 'drawer'; fit?: FitResult }
+  /** 新增 / 复制 / 修改 / 删除五金产品定义（修改后自动同步已安装实例的尺寸与饰面） */
+  addHardwareProductDef: (product: HardwareProduct) => { ok: boolean; errors?: string[] }
+  updateHardwareProductDef: (id: string, patch: Partial<HardwareProduct>) => { ok: boolean; errors?: string[] }
+  removeHardwareProductDef: (id: string) => void
+  duplicateHardwareProductDef: (id: string) => string | null
+  importHardwareProducts: (json: string) => boolean
+  exportHardwareProducts: () => string
+  resetHardwareProducts: () => void
+  /** 拉出 / 收回（旋转类为旋转 / 复位）；抽屉与五金通用 */
+  toggleHardwareOpen: (cabinetId: string, kind: 'hardware' | 'drawer', id: string) => void
+  /** 按开启比例 0..1 设置开合（滑块用） */
+  setHardwareOpen: (cabinetId: string, kind: 'hardware' | 'drawer', id: string, ratio: number) => void
+  clearFitResult: () => void
 
   /** 添加文字说明；不传 target 时为独立标注，传 target 时关联柜体或指定部件 */
   addAnnotation: (cabinetId: string, options?: { text?: string; target?: AnnotationTarget }) => void
@@ -130,6 +168,7 @@ interface StudioState {
 }
 
 let autosaveTimer: ReturnType<typeof setTimeout> | undefined
+let toastShownAt = 0
 
 function scheduleAutosave(get: () => StudioState, set: (partial: Partial<StudioState>) => void) {
   clearTimeout(autosaveTimer)
@@ -167,11 +206,22 @@ function mutate(
   scheduleAutosave(get, set)
 }
 
-/** 兼容旧版本工程（无 annotations 字段） */
+/** 兼容旧版本工程（无 annotations / 五金产品库字段） */
 function normalizeProject(p: Project): Project {
+  const hardwareProducts = normalizeHardwareProducts(p.hardwareProducts)
   return {
     ...p,
-    cabinets: p.cabinets.map((c) => ({ ...c, annotations: normalizeAnnotations(c), removedIds: c.removedIds ?? [] })),
+    hardwareProducts,
+    cabinets: p.cabinets.map((c) => {
+      const base = { ...c, hardware: c.hardware ?? [] }
+      return {
+        ...base,
+        annotations: normalizeAnnotations(c),
+        removedIds: c.removedIds ?? [],
+        // 旧版手动添加的基础五金：自动升级为参数化产品模型（结构生成的五金保持不变）
+        hardware: upgradeCabinetHardware(base, hardwareProducts),
+      }
+    }),
   }
 }
 
@@ -197,6 +247,7 @@ export const useStore = create<StudioState>((set, get) => ({
   deleteOpen: false,
   selectScope: 'part',
   addKind: 'shelf',
+  fitResult: null,
 
   init: async () => {
     const meta = await listProjects()
@@ -637,13 +688,24 @@ export const useStore = create<StudioState>((set, get) => ({
     } : c),
   }), { recalc: false }),
   toggleDrawer: (cabinetId, id) => {
-    const c = get().project?.cabinets.find((x) => x.id === cabinetId)
+    const st = get()
+    const c = st.project?.cabinets.find((x) => x.id === cabinetId)
     const d = c?.drawers.find((x) => x.id === id)
-    if (d) get().updateDrawer(cabinetId, id, { extension: d.extension > 0 ? 0 : Math.max(150, d.size[2] * 0.8) })
+    if (!d) return
+    const prod = findHardwareProduct(st.project?.hardwareProducts, d.productId)
+    const max = prod ? Math.max(60, prod.motion.range) : Math.max(150, d.size[2] * 0.8)
+    st.updateDrawer(cabinetId, id, { extension: d.extension > 0 ? 0 : max })
   },
   addHardware: (cabinetId, type) => {
-    const c = get().project?.cabinets.find((x) => x.id === cabinetId)
+    const st = get()
+    const c = st.project?.cabinets.find((x) => x.id === cabinetId)
     if (!c) return
+    // 有对应参数化产品的基础五金按钮 → 走参数化安装（带适配检查）；没有对应产品的仍按基础五金添加
+    const pid = legacyProductId(type)
+    if (pid && findHardwareProduct(st.project?.hardwareProducts, pid)) {
+      st.addHardwareProduct(cabinetId, pid)
+      return
+    }
     const h = createHardware(type, c)
     mutate(get, set, (p) => ({
       ...p,
@@ -666,6 +728,240 @@ export const useStore = create<StudioState>((set, get) => ({
     }), { recalc: false })
     if (get().selection?.id === id) set({ selection: null })
   },
+
+  addHardwareProduct: (cabinetId, productId, options = {}) => {
+    const st = get()
+    const project = st.project
+    const cab = project?.cabinets.find((c) => c.id === cabinetId)
+    if (!project || !cab) return { ok: false }
+    const products = project.hardwareProducts ?? []
+    const product = findHardwareProduct(products, productId)
+    if (!product) {
+      st.showToast('未找到该五金产品型号，请到「五金库」检查')
+      setTimeout(() => get().showToast(null), 3000)
+      return { ok: false }
+    }
+    // 同型号旧版基础五金（无 productId）：安装时原地升级为参数化实例，避免重复占位与冲突误判
+    const compat = LEGACY_TYPES_FOR_PRODUCT[product.id] ?? []
+    const legacyIdx = product.category === 'drawer' ? -1 : cab.hardware.findIndex((h) => !h.productId && compat.includes(h.type))
+    const legacyItem = legacyIdx >= 0 ? cab.hardware[legacyIdx] : undefined
+    const ctx = {
+      hardware: legacyItem ? cab.hardware.filter((h) => h.id !== legacyItem.id) : cab.hardware,
+      drawers: cab.drawers, panels: cab.panels, doors: cab.doors,
+    }
+    const fit = checkHardwareFit(product, cab, ctx)
+    if (!fit.ok && !options.force) {
+      set({ selectedCabinetId: cabinetId, fitResult: fit })
+      const msg = `无法安装「${product.name}」：${fit.errors.map((e) => e.message).join('；')}`
+      st.showToast(msg)
+      setTimeout(() => get().showToast(null), 8000)
+      return { ok: false, fit }
+    }
+    const placement = fit.placement
+    if (!placement) return { ok: false, fit }
+
+    if (product.category === 'drawer') {
+      const id = uid()
+      const drawer = buildDrawerFromProduct(product, placement, id, cab.materialId)
+      mutate(get, set, (p) => ({
+        ...p,
+        cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, drawers: [...c.drawers, drawer] } : c),
+      }), { recalc: false })
+      set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id }, fitResult: !fit.ok || fit.warnings.length ? fit : null })
+      set({ toast: `已安装抽屉「${product.name}」（拉出 ${product.motion.range}mm）${!fit.ok ? '（已强制安装，保留适配提示）' : ''}：双击或点右侧「拉出抽屉」测试；再点一次收回` })
+      setTimeout(() => get().showToast(null), 3200)
+      return { ok: true, id, kind: 'drawer', fit }
+    }
+
+    const id = uid()
+    const hw = buildHardwareInstance(product, placement, id)
+    if (legacyItem) hw.id = legacyItem.id
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => {
+        if (c.id !== cabinetId) return c
+        const hardware = legacyItem ? c.hardware.map((h) => (h.id === legacyItem.id ? hw : h)) : [...c.hardware, hw]
+        return { ...c, hardware }
+      }),
+    }), { recalc: false })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'hardware', id: hw.id }, fitResult: !fit.ok || fit.warnings.length ? fit : null })
+    const warn = fit.warnings.length ? `（提示：${fit.warnings[0].message}）` : (!fit.ok ? '（已强制安装，保留适配提示）' : '')
+    set({ toast: `已安装「${product.name}」${legacyItem ? '（已升级为参数化模型）' : ''}${warn}；右侧可开合、调参数与饰面` })
+    setTimeout(() => get().showToast(null), 3200)
+    return { ok: true, id: hw.id, kind: 'hardware', fit }
+  },
+  addHardwareProductDef: (product) => {
+    const res = validateHardwareProduct({ ...product, builtin: false, source: product.source ?? 'user' })
+    if (!res.ok || !res.product) {
+      get().showToast(`产品参数有误：${res.errors.join('；')}`)
+      setTimeout(() => get().showToast(null), 5000)
+      return { ok: false, errors: res.errors }
+    }
+    if (findHardwareProduct(get().project?.hardwareProducts, res.product.id)) {
+      return { ok: false, errors: ['已存在相同 ID 的产品，请修改 ID 或使用「编辑」'] }
+    }
+    mutate(get, set, (p) => ({ ...p, hardwareProducts: [...(p.hardwareProducts ?? []), res.product!] }), { recalc: false })
+    return { ok: true }
+  },
+  updateHardwareProductDef: (id, patch) => {
+    const st = get()
+    const project = st.project
+    const products = project?.hardwareProducts ?? []
+    const old = findHardwareProduct(products, id)
+    if (!old) return { ok: false, errors: ['未找到该产品型号'] }
+    const merged: HardwareProduct = {
+      ...old, ...patch,
+      params: patch.params ? { ...old.params, ...patch.params } : old.params,
+      clearance: patch.clearance ? { ...old.clearance, ...patch.clearance } : old.clearance,
+      motion: patch.motion ? { ...old.motion, ...patch.motion, linkage: patch.motion.linkage ?? old.motion.linkage } : old.motion,
+      fixedPoints: patch.fixedPoints ?? old.fixedPoints,
+    }
+    const res = validateHardwareProduct(merged, id)
+    if (!res.ok || !res.product) {
+      get().showToast(`产品参数有误：${res.errors.join('；')}`)
+      setTimeout(() => get().showToast(null), 5000)
+      return { ok: false, errors: res.errors }
+    }
+    const nextProduct: HardwareProduct = {
+      ...res.product, id, builtin: old.builtin,
+      source: patch.source ?? (old.builtin ? 'estimated' : 'user'),
+      confidence: patch.confidence ?? old.confidence,
+      note: patch.note ?? old.note,
+    }
+    const oldFinish = resolveFinish(old)
+    const newFinish = resolveFinish(nextProduct)
+    mutate(get, set, (p) => ({
+      ...p,
+      hardwareProducts: products.map((x) => (x.id === id ? nextProduct : x)),
+      cabinets: p.cabinets.map((c) => ({
+        ...c,
+        hardware: c.hardware.map((h) => {
+          if (h.productId !== id) return h
+          const colorCustom = !!h.color && h.color !== oldFinish.color
+          const metalCustom = h.metalness !== undefined && Math.abs(h.metalness - oldFinish.metalness) > 0.01
+          const roughCustom = h.roughness !== undefined && Math.abs(h.roughness - oldFinish.roughness) > 0.01
+          return {
+            ...h, name: nextProduct.name,
+            size: [nextProduct.length, nextProduct.height, nextProduct.width] as Vec3,
+            ...(colorCustom ? {} : { color: newFinish.color }),
+            ...(metalCustom ? {} : { metalness: newFinish.metalness }),
+            ...(roughCustom ? {} : { roughness: newFinish.roughness }),
+          }
+        }),
+        drawers: c.drawers.map((d) => {
+          if (d.productId !== id) return d
+          const numParam = (k: string, fb: number) => { const v = Number(nextProduct.params[k]); return Number.isFinite(v) ? v : fb }
+          return {
+            ...d, name: nextProduct.name,
+            softClose: numParam('softClose', 0) === 1,
+            sideThickness: numParam('sideThickness', d.sideThickness ?? 12),
+            bottomThickness: numParam('bottomThickness', d.bottomThickness ?? 9),
+            backThickness: numParam('backThickness', d.backThickness ?? 9),
+            frontThickness: numParam('frontThickness', d.frontThickness ?? 18),
+            gap: numParam('gap', d.gap ?? 3),
+            slideLength: numParam('slideLength', d.slideLength ?? 400),
+            extension: Math.min(d.extension, Math.max(0, nextProduct.motion.range)),
+          }
+        }),
+      })),
+    }), { recalc: false })
+    return { ok: true }
+  },
+  removeHardwareProductDef: (id) => {
+    const st = get()
+    const products = st.project?.hardwareProducts ?? []
+    if (!findHardwareProduct(products, id)) return
+    let used = 0
+    for (const c of st.project?.cabinets ?? []) {
+      used += c.hardware.filter((h) => h.productId === id).length + c.drawers.filter((d) => d.productId === id).length
+    }
+    mutate(get, set, (p) => ({ ...p, hardwareProducts: (p.hardwareProducts ?? []).filter((x) => x.id !== id) }), { recalc: false })
+    if (st.selection) {
+      const cab = st.project?.cabinets.find((c) => c.id === st.selectedCabinetId)
+      const selHw = cab?.hardware.find((h) => h.id === st.selection?.id)
+      const selDr = cab?.drawers.find((d) => d.id === st.selection?.id)
+      if (selHw?.productId === id || selDr?.productId === id) set({ fitResult: null })
+    }
+    set({ toast: used ? `已删除产品型号；${used} 个已安装实例保留为普通五金（可继续移动/删除）` : '已删除产品型号' })
+    setTimeout(() => get().showToast(null), 3200)
+  },
+  duplicateHardwareProductDef: (id) => {
+    const st = get()
+    const old = findHardwareProduct(st.project?.hardwareProducts, id)
+    if (!old) return null
+    const newId = `hw-user-${uid().slice(0, 8)}`
+    const copy: HardwareProduct = {
+      ...structuredClone(old), id: newId, name: `${old.name} 副本`, builtin: false,
+      source: 'user', confidence: 'reference',
+    }
+    mutate(get, set, (p) => ({ ...p, hardwareProducts: [...(p.hardwareProducts ?? []), copy] }), { recalc: false })
+    return newId
+  },
+  importHardwareProducts: (json) => {
+    const st = get()
+    const project = st.project
+    if (!project) return false
+    const res = importHardwareProductsJson(json, project.hardwareProducts ?? createDefaultHardwareProducts())
+    if (!res.ok) {
+      st.showToast(res.error ?? '导入失败')
+      setTimeout(() => get().showToast(null), 5000)
+      return false
+    }
+    mutate(get, set, (p) => ({ ...p, hardwareProducts: res.products }), { recalc: false })
+    const extra = res.messages.length ? `，${res.skipped} 个跳过（${res.messages[0]}）` : ''
+    set({ toast: `五金产品导入完成：新增 ${res.added} 个，更新 ${res.updated} 个${extra}` })
+    setTimeout(() => get().showToast(null), 5000)
+    return true
+  },
+  exportHardwareProducts: () => {
+    const products = get().project?.hardwareProducts ?? createDefaultHardwareProducts()
+    return serializeHardwareProducts(products)
+  },
+  resetHardwareProducts: () => {
+    mutate(get, set, (p) => ({ ...p, hardwareProducts: createDefaultHardwareProducts() }), { recalc: false })
+    set({ toast: '已恢复默认五金产品库（已安装实例保留）' })
+    setTimeout(() => get().showToast(null), 2800)
+  },
+  toggleHardwareOpen: (cabinetId, kind, id) => {
+    const st = get()
+    const cab = st.project?.cabinets.find((c) => c.id === cabinetId)
+    if (!cab) return
+    if (kind === 'drawer') {
+      const d = cab.drawers.find((x) => x.id === id)
+      if (!d) return
+      const prod = findHardwareProduct(st.project?.hardwareProducts, d.productId)
+      const max = prod ? Math.max(60, prod.motion.range) : Math.max(150, d.size[2] * 0.8)
+      st.updateDrawer(cabinetId, id, { extension: d.extension > 0 ? 0 : max })
+      return
+    }
+    const hw = cab.hardware.find((x) => x.id === id)
+    if (!hw) return
+    const prod = findHardwareProduct(st.project?.hardwareProducts, hw.productId)
+    if (!prod || prod.motion.range <= 0 || prod.motion.type === 'fixed' || prod.motion.type === 'swing') return
+    const isOpen = prod.motion.type === 'rotate' ? Math.abs(hw.spin) > prod.motion.range * 0.05 : Math.abs(hw.extended) > prod.motion.range * 0.05
+    const target = hardwareOpenTarget(prod, isOpen ? 0 : 1)
+    st.updateHardware(cabinetId, id, target)
+  },
+  setHardwareOpen: (cabinetId, kind, id, ratio) => {
+    const st = get()
+    const cab = st.project?.cabinets.find((c) => c.id === cabinetId)
+    if (!cab) return
+    const r = Math.max(0, Math.min(1, ratio))
+    if (kind === 'drawer') {
+      const d = cab.drawers.find((x) => x.id === id)
+      if (!d) return
+      const prod = findHardwareProduct(st.project?.hardwareProducts, d.productId)
+      const max = prod ? Math.max(60, productMotionMax(prod, d)) : Math.max(150, d.size[2] * 0.8)
+      st.updateDrawer(cabinetId, id, { extension: Math.round(max * r) })
+      return
+    }
+    const hw = cab.hardware.find((x) => x.id === id)
+    if (!hw) return
+    const prod = findHardwareProduct(st.project?.hardwareProducts, hw.productId)
+    if (!prod) return
+    st.updateHardware(cabinetId, id, hardwareOpenTarget(prod, r))
+  },
+  clearFitResult: () => set({ fitResult: null }),
 
   addAnnotation: (cabinetId, options = {}) => {
     const cabinet = get().project?.cabinets.find((c) => c.id === cabinetId)
@@ -882,7 +1178,16 @@ export const useStore = create<StudioState>((set, get) => ({
     set({ project: next, history: [...history, structuredClone(project)].slice(-50), future: future.slice(1) })
     scheduleAutosave(get, set)
   },
-  showToast: (message) => set({ toast: message }),
+  showToast: (message) => {
+    if (message === null) {
+      // 旧提示的定时器不得清掉后来出现的新提示
+      if (Date.now() - toastShownAt < 1800) return
+      set({ toast: null })
+      return
+    }
+    toastShownAt = Date.now()
+    set({ toast: message })
+  },
 }))
 
 /**

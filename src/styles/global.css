@@ -609,3 +609,116 @@ a { color: inherit; }
   .toolbar-center::-webkit-scrollbar { display: none; }
   .toolbar-center .toolbar-divider { display: none; }
 }
+
+/* ---------- 五金产品库 / 适配提示 / 饰面 ---------- */
+.hwlib { display: flex; flex-direction: column; gap: 7px; }
+.hw-toolbar { display: flex; flex-wrap: wrap; gap: 5px; }
+.hw-toolbar .btn { padding: 5px 8px; font-size: 11px; }
+.hw-search {
+  display: flex; align-items: center; gap: 6px; background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 7px; padding: 5px 8px; color: var(--text-dim);
+}
+.hw-search input {
+  flex: 1; min-width: 0; background: transparent; border: 0; outline: none; color: var(--text); font-size: 11px;
+}
+.hw-cats { display: flex; flex-wrap: wrap; gap: 4px; }
+.hw-cats button {
+  background: var(--panel-2); border: 1px solid transparent; border-radius: 20px;
+  color: var(--text-dim); font-size: 10px; padding: 3px 9px;
+}
+.hw-cats button:hover { color: var(--text); border-color: var(--line); }
+.hw-cats button.active { background: var(--accent-soft); border-color: var(--accent); color: #9cc6ff; }
+.hw-list { display: flex; flex-direction: column; gap: 6px; }
+.hw-card {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px; padding: 8px 9px;
+  display: flex; flex-direction: column; gap: 4px; min-width: 0;
+}
+.hw-card:hover { border-color: #46505f; }
+.hw-card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.hw-card-head strong { font-size: 12px; line-height: 1.35; min-width: 0; word-break: break-word; }
+.hw-card-meta { font-size: 10px; color: var(--text-dim); line-height: 1.5; word-break: break-word; }
+.hw-badge {
+  flex: none; font-size: 9px; padding: 2px 6px; border-radius: 20px; white-space: nowrap;
+  border: 1px solid transparent; line-height: 1.4;
+}
+.hw-badge.src-manufacturer { background: rgba(53, 179, 126, .14); color: #6fd9ac; border-color: rgba(53, 179, 126, .4); }
+.hw-badge.src-user { background: rgba(47, 125, 225, .16); color: #8bbcf7; border-color: rgba(47, 125, 225, .45); }
+.hw-badge.src-estimated { background: rgba(200, 160, 60, .14); color: #e0bd72; border-color: rgba(200, 160, 60, .38); }
+.hw-card-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.hw-card-actions .btn { padding: 4px 8px; font-size: 11px; }
+.btn.ghost.danger-text { color: #ff8080; }
+.btn.ghost.danger-text:hover { background: rgba(224, 82, 82, .16); color: #ff9a9a; }
+.link-btn { background: transparent; border: 0; color: var(--accent); font-size: 10px; padding: 0; cursor: pointer; }
+
+.fit-errors {
+  background: rgba(224, 82, 82, .09); border: 1px solid rgba(224, 82, 82, .45); border-radius: 9px;
+  padding: 8px 9px; margin-bottom: 9px; font-size: 11px; line-height: 1.55;
+}
+.fit-errors.warn-only { background: rgba(200, 160, 60, .1); border-color: rgba(200, 160, 60, .45); }
+.fit-errors .fit-title { display: flex; align-items: center; gap: 5px; font-weight: 700; color: #ff9a9a; margin-bottom: 3px; }
+.fit-errors.warn-only .fit-title { color: #e8c777; }
+.fit-errors ul { margin: 2px 0 4px; padding-left: 16px; color: #f2c1c1; }
+.fit-errors.warn-only ul { color: #e6d2a4; }
+.fit-errors ul.fit-warns { color: #e0bd72; }
+.fit-errors li { margin: 1px 0; word-break: break-word; }
+.fit-errors .button-row { margin-top: 5px; }
+.fit-check {
+  background: var(--panel-2); border: 1px solid var(--line); border-left: 3px solid #c8a03c;
+  border-radius: 6px; padding: 6px 8px; margin: 6px 0; font-size: 10px; line-height: 1.5;
+}
+.fit-check.has-error { border-left-color: var(--danger); }
+.fit-check .fit-title { display: flex; align-items: center; gap: 4px; color: var(--text); font-weight: 600; margin-bottom: 2px; }
+.fit-check ul { margin: 0; padding-left: 15px; }
+.fit-check .fit-err { color: #ff9a9a; }
+.fit-check .fit-warn { color: #e0bd72; }
+.fit-ok {
+  display: flex; align-items: center; gap: 5px; margin: 6px 0; font-size: 10px;
+  color: #6fd9ac; background: rgba(53, 179, 126, .1); border: 1px solid rgba(53, 179, 126, .32);
+  border-radius: 6px; padding: 5px 8px;
+}
+
+.hw-info {
+  display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; padding: 7px 8px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px;
+  font-size: 10px; line-height: 1.55; color: var(--text-dim); word-break: break-word;
+}
+.hw-info > div:first-child { display: flex; align-items: center; gap: 4px; color: var(--text); font-weight: 600; }
+
+.finish-row { display: flex; flex-wrap: wrap; gap: 5px; margin: 4px 0 7px; }
+.finish-swatch {
+  width: 24px; height: 24px; border-radius: 50%; border: 2px solid transparent; padding: 0;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); cursor: pointer;
+}
+.finish-swatch:hover { transform: scale(1.1); }
+.finish-swatch.active { border-color: #7ab4ff; box-shadow: 0 0 0 2px var(--accent-soft); }
+.hw-color-field { margin: 4px 0 8px; }
+.field-input input[type=color] {
+  flex: none; width: 36px; height: 24px; padding: 0; border: 1px solid var(--line);
+  border-radius: 5px; background: transparent; cursor: pointer;
+}
+.field input[type=color] { flex: none; width: 36px; height: 24px; padding: 0; }
+.hw-open-range { margin: 4px 0 8px; }
+
+.cut-info {
+  display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; padding: 7px 8px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; font-size: 10px;
+}
+.cut-info div { display: flex; justify-content: space-between; gap: 8px; }
+.cut-info span { color: var(--text-dim); flex: none; }
+.cut-info strong { font-weight: 600; text-align: right; word-break: break-word; }
+
+.hw-editor-head {
+  display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 8px;
+  padding-bottom: 7px; border-bottom: 1px solid var(--line);
+}
+.hw-editor-head strong { font-size: 12px; }
+.hw-editor .hw-editor-head .btn { padding: 4px 8px; font-size: 11px; }
+.hw-checks { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-bottom: 8px; font-size: 11px; color: var(--text-dim); }
+.hw-checks label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.hw-param-add { display: flex; gap: 4px; margin: 6px 0 10px; flex-wrap: wrap; }
+.hw-param-add input {
+  flex: 1 1 70px; min-width: 0; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 6px; color: var(--text); font-size: 11px; padding: 4px 6px; outline: none;
+}
+.hw-param-add input:focus { border-color: var(--accent); }
+.hw-editor textarea { min-height: 44px; resize: vertical; }

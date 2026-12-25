@@ -14,6 +14,8 @@ import { FREEFORM_SIZE } from '../data/factory'
 import { makeExtrudeGeometry, materialProps } from '../utils/threeMaterials'
 import type { ThreeMaterialProps } from '../utils/threeMaterials'
 import { createLabelTexture } from '../utils/labelTexture'
+import { DrawerProduct3D, HardwareProduct3D } from './HardwareProductModel'
+import { findHardwareProduct } from '../data/hardwareProducts'
 import { useStore } from '../store/useStore'
 
 const v3 = (p: [number, number, number]): [number, number, number] => [mmToM(p[0]), mmToM(p[1]), mmToM(p[2])]
@@ -327,12 +329,27 @@ function DoorMesh({ door, materials, wireframe, selected, onSelect, cabinet }: P
 function DrawerMesh({ drawer, panels, materials, wireframe, selected, onSelect, cabinet }: PartProps & { drawer: Drawer; panels: Panel[]; materials: Material[] }) {
   const group = useRef<THREE.Group>(null)
   const current = useRef(0)
+  const products = useStore((s) => s.project?.hardwareProducts)
+  const product = drawer.productId ? findHardwareProduct(products, drawer.productId) : undefined
   useFrame((_, delta) => {
     if (!group.current) return
     current.current = THREE.MathUtils.damp(current.current, mmToM(drawer.extension), 6, delta)
     group.current.position.z = current.current
   })
   if (!drawer.visible) return null
+  // 参数化产品抽屉：抽盒结构（侧板/底板/背板/抽面/拉手/滑轨）全部由产品 3D 模型按真实尺寸生成
+  if (product) {
+    const materialColor = drawer.color ?? findMaterial(materials, drawer.materialId).color
+    return (
+      <group
+        position={v3(drawer.position)}
+        onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
+        onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().toggleDrawer(cabinet.id, drawer.id) }}
+      >
+        <DrawerProduct3D drawer={drawer} product={product} materialColor={materialColor} wireframe={wireframe} selected={selected} />
+      </group>
+    )
+  }
   return (
     <group position={v3(drawer.position)}>
       <group ref={group}>
@@ -604,11 +621,13 @@ function SpecialHardwareShape({ hardware, mat, selected }: { hardware: Hardware;
 function HardwareMesh({ hardware, materials, wireframe, selected, onSelect, startDrag, cabinet }: PartProps & { hardware: Hardware; materials: Material[] }) {
   const ref = useRef<THREE.Group>(null)
   const spin = useRef(0)
+  const products = useStore((s) => s.project?.hardwareProducts)
+  const product = hardware.productId ? findHardwareProduct(products, hardware.productId) : undefined
   const isRotating = ['carousel', 'flyfish', 'rotatingShoe', 'rotatingHanger'].includes(hardware.type)
   const isRod = ['hangerRod', 'faucet'].includes(hardware.type)
   const rodAlongX = hardware.type === 'hangerRod' && hardware.size[0] > hardware.size[2]
   useFrame((_, delta) => {
-    if (!ref.current) return
+    if (!ref.current || product) return
     spin.current = THREE.MathUtils.damp(spin.current, THREE.MathUtils.degToRad(hardware.spin), 4, delta)
     if (isRotating) ref.current.rotation.y = spin.current
     if (['basket', 'seasoningBasket', 'bowlBasket', 'clothBasket', 'pantsRack', 'pullOutShelf', 'tallBasket'].includes(hardware.type)) {
@@ -631,7 +650,9 @@ function HardwareMesh({ hardware, materials, wireframe, selected, onSelect, star
         startDrag({ target: 'hardware', cabinetId: cabinet.id, partId: hardware.id, original: hardware.position, originalRotation: hardware.rotation[1] }, e as unknown as { clientX: number; clientY: number })
       }}
     >
-      {SPECIAL_HARDWARE.has(hardware.type) ? (
+      {product ? (
+        <HardwareProduct3D product={product} hardware={hardware} wireframe={wireframe} selected={selected} />
+      ) : SPECIAL_HARDWARE.has(hardware.type) ? (
         <SpecialHardwareShape hardware={hardware} mat={mat} selected={selected} />
       ) : (
         <mesh castShadow rotation={rodAlongX ? [0, 0, Math.PI / 2] : [0, 0, 0]}>

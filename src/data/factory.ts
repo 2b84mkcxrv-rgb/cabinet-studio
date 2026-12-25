@@ -1,8 +1,10 @@
 import type { Cabinet, Hardware, HardwareType, Project, ProjectSettings, Vec3 } from '../types'
 import { DEFAULT_MATERIALS } from './materials'
+import { createDefaultHardwareProducts } from './hardwareProducts'
 import type { CatalogItem } from './catalog'
 import { calculateCabinet } from '../engine/calc'
 import { shapeOutline } from '../engine/geometry'
+import { upgradeCabinetHardware } from '../engine/hardware'
 
 export const uid = (): string =>
   typeof crypto !== 'undefined' && 'randomUUID' in crypto
@@ -172,7 +174,9 @@ export function createCabinet(item: CatalogItem, settings: ProjectSettings = DEF
     visible: true,
     locked: false,
   }
-  return calculateCabinet(base)
+  const calced = calculateCabinet(base)
+  // 目录柜体自带的旧版基础五金（衣通 / 水槽 / 拉篮 / 转盘…）直接升级为参数化五金实例
+  return { ...calced, hardware: upgradeCabinetHardware(calced, createDefaultHardwareProducts()) }
 }
 
 export function createProject(name = '未命名工程'): Project {
@@ -183,6 +187,7 @@ export function createProject(name = '未命名工程'): Project {
     updatedAt: Date.now(),
     cabinets: [],
     materials: DEFAULT_MATERIALS.map((m) => ({ ...m })),
+    hardwareProducts: createDefaultHardwareProducts(),
     settings: { ...DEFAULT_SETTINGS },
     ai: { endpoint: '', model: '', apiKey: '', enabled: false },
   }

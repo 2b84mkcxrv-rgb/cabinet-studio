@@ -1,14 +1,19 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload } from 'lucide-react'
+import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload, AlertTriangle, Wrench, Check } from 'lucide-react'
 import { RULES } from '../engine/calc'
 import { DOOR_TYPES, SHAPES } from '../data/catalog'
 import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, defaultSurface, needsSecondColor } from '../data/materials'
 import { uid } from '../data/factory'
 import { addVertex, removeVertex } from '../engine/geometry'
 import { describeAnnotationTarget, resolveAnnotation } from '../engine/annotations'
+import { checkHardwareFit, hardwareOpenLabel, isFixtureProduct, sinkCutout } from '../engine/hardware'
+import {
+  CABINET_CATEGORY_LABELS, FINISH_OPTIONS, HARDWARE_CATEGORY_LABELS, MODEL3D_LABELS,
+  SPEC_CONFIDENCE_LABELS, SPEC_SOURCE_LABELS, findHardwareProduct,
+} from '../data/hardwareProducts'
 import { materialSwatchStyle, shadeColor, toColorInput } from '../utils/materialSwatch'
 import { useStore } from '../store/useStore'
-import type { Annotation, Cabinet, Door, Drawer, Hardware, Material, MaterialType, Panel } from '../types'
+import type { Annotation, Cabinet, Door, Drawer, Hardware, HardwareProduct, Material, MaterialType, Panel } from '../types'
 
 const STRUCT_PARAM_LABELS: Record<string, string> = {
   levels: '层数', postSize: '柱径', platformSize: '跳台尺寸', house: '猫窝 / 城堡屋',
@@ -54,9 +59,11 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   const cabinetId = useStore((s) => s.selectedCabinetId)
   const selection = useStore((s) => s.selection)
   const measuring = useStore((s) => s.measuring)
+  const fitResult = useStore((s) => s.fitResult)
   const {
     updateCabinet, updatePanel, updateDoor, updateDrawer, updateHardware, removePanel, removeHardware,
     toggleDoor, toggleDrawer, addAnnotation, updateAnnotation, removeAnnotation, selectPart,
+    addHardwareProduct, clearFitResult,
   } = useStore()
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
 
@@ -97,6 +104,24 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
     <aside className="properties">
       <div className="panel-title">属性设置</div>
       <div className="properties-scroll">
+        {fitResult && (
+          <div className={`fit-errors ${fitResult.ok ? 'warn-only' : ''}`} role="alert">
+            <div className="fit-title">
+              <AlertTriangle size={13} />
+              {fitResult.ok ? `安装提示 · ${fitResult.product.name}` : `无法安装「${fitResult.product.name}」`}
+            </div>
+            {fitResult.errors.length > 0 && <ul>{fitResult.errors.map((err, i) => <li key={i}>{err.message}</li>)}</ul>}
+            {fitResult.warnings.length > 0 && <ul className="fit-warns">{fitResult.warnings.map((w, i) => <li key={i}>{w.message}</li>)}</ul>}
+            <div className="button-row">
+              {!fitResult.ok && (
+                <button className="btn danger small" onClick={() => addHardwareProduct(cabinet.id, fitResult.product.id, { force: true })}>
+                  <Wrench size={12} /> 强制安装
+                </button>
+              )}
+              <button className="btn ghost small" onClick={clearFitResult}>关闭提示</button>
+            </div>
+          </div>
+        )}
         {isFree && (
           <Section title="自由拼装区">
             <div className="field name-field"><span>名称</span><input value={cabinet.name} onChange={(e) => updateCabinet(cabinet.id, { name: e.target.value })} /></div>
@@ -438,14 +463,47 @@ function DoorProps({ cabinet, door, update, toggle }: {
 function DrawerProps({ cabinet, drawer, update, toggle }: {
   cabinet: Cabinet; drawer: Drawer; update: (c: string, id: string, p: Partial<Drawer>) => void; toggle: () => void
 }) {
+  const products = useStore((s) => s.project?.hardwareProducts)
+  const setHardwareOpen = useStore((s) => s.setHardwareOpen)
+  const product = drawer.productId ? findHardwareProduct(products, drawer.productId) : undefined
+  const max = product ? Math.max(60, product.motion.range) : 0
+  const ratio = max > 0 ? Math.max(0, Math.min(1, drawer.extension / max)) : 0
   return (
     <Section title={`选中抽屉 · ${drawer.name}`}>
+      {product && (
+        <div className="hw-info">
+          <div><Wrench size={12} /> {HARDWARE_CATEGORY_LABELS[product.category]} · {product.brand}{product.model ? ` ${product.model}` : ''}</div>
+          <div>型号：{product.name}（{SPEC_SOURCE_LABELS[product.source]} · {SPEC_CONFIDENCE_LABELS[product.confidence]}）· {MODEL3D_LABELS[product.model3d]}</div>
+          <div>最小适配柜体：宽 {product.minCabinetWidth} × 深 {product.minCabinetDepth} × 高 {product.minCabinetHeight} mm · 有效行程 {max} mm</div>
+        </div>
+      )}
       <div className="field-grid">
         <NumberField label="宽" value={drawer.size[0]} min={1} onChange={(v) => update(cabinet.id, drawer.id, { size: [v, drawer.size[1], drawer.size[2]] })} />
         <NumberField label="高" value={drawer.size[1]} min={1} onChange={(v) => update(cabinet.id, drawer.id, { size: [drawer.size[0], v, drawer.size[2]] })} />
         <NumberField label="深" value={drawer.size[2]} min={1} onChange={(v) => update(cabinet.id, drawer.id, { size: [drawer.size[0], drawer.size[1], v] })} />
-        <NumberField label="拉出距离" value={drawer.extension} min={0} onChange={(v) => update(cabinet.id, drawer.id, { extension: Math.max(0, v) })} />
+        {!product && <NumberField label="拉出距离" value={drawer.extension} min={0} onChange={(v) => update(cabinet.id, drawer.id, { extension: Math.max(0, v) })} />}
       </div>
+      {product && (
+        <>
+          <label className="range-field hw-open-range">
+            <span>开合程度 <em>{Math.round(ratio * 100)}% · 已拉出 {Math.round(drawer.extension)} / {max} mm</em></span>
+            <input type="range" min={0} max={1} step={0.01} value={ratio} aria-label="抽屉开合程度"
+              onChange={(e) => setHardwareOpen(cabinet.id, 'drawer', drawer.id, Number(e.target.value))} />
+          </label>
+          <div className="field-grid">
+            <NumberField label="侧板厚" value={drawer.sideThickness ?? Number(product.params.sideThickness ?? 12)} min={5} onChange={(v) => update(cabinet.id, drawer.id, { sideThickness: v })} />
+            <NumberField label="底板厚" value={drawer.bottomThickness ?? Number(product.params.bottomThickness ?? 9)} min={3} onChange={(v) => update(cabinet.id, drawer.id, { bottomThickness: v })} />
+            <NumberField label="背板厚" value={drawer.backThickness ?? Number(product.params.backThickness ?? 9)} min={3} onChange={(v) => update(cabinet.id, drawer.id, { backThickness: v })} />
+            <NumberField label="抽面厚" value={drawer.frontThickness} min={10} onChange={(v) => update(cabinet.id, drawer.id, { frontThickness: v })} />
+            <NumberField label="安装间隙" value={drawer.gap ?? Number(product.params.gap ?? 3)} min={0} suffix="mm" onChange={(v) => update(cabinet.id, drawer.id, { gap: v })} />
+            <NumberField label="滑轨长度" value={drawer.slideLength ?? Number(product.params.slideLength ?? Math.round(drawer.size[2]))} min={150} onChange={(v) => update(cabinet.id, drawer.id, { slideLength: v })} />
+          </div>
+          <label className="color-field hw-color-field"><span>抽面板颜色（可自定义）</span>
+            <input type="color" value={toColorInput(drawer.color ?? '#d9c7a8')} aria-label="抽面板颜色" onChange={(e) => update(cabinet.id, drawer.id, { color: e.target.value })} />
+            <em>{drawer.color ?? '跟随柜体材质'}</em>
+          </label>
+        </>
+      )}
       <div className="toggle-row">
         <label><input type="checkbox" checked={drawer.softClose} onChange={(e) => update(cabinet.id, drawer.id, { softClose: e.target.checked })} /> 缓冲滑轨</label>
         <label><input type="checkbox" checked={drawer.visible} onChange={(e) => update(cabinet.id, drawer.id, { visible: e.target.checked })} /> 显示</label>
@@ -463,14 +521,107 @@ function HardwareProps({ cabinet, hardware, update, remove }: {
   update: (c: string, id: string, p: Partial<Hardware>) => void
   remove: (c: string, id: string) => void
 }) {
+  const products = useStore((s) => s.project?.hardwareProducts)
+  const toggleHardwareOpen = useStore((s) => s.toggleHardwareOpen)
+  const setHardwareOpen = useStore((s) => s.setHardwareOpen)
+  const product = hardware.productId ? findHardwareProduct(products, hardware.productId) : undefined
+  const motion = product?.motion
+  const movable = !!product && !!motion && motion.range > 0 && motion.type !== 'fixed' && motion.type !== 'swing'
+  const max = product ? product.motion.range : 0
+  const raw = product ? (motion?.type === 'rotate' ? Math.abs(hardware.spin) : Math.abs(hardware.extended)) : 0
+  const ratio = max > 0 ? Math.max(0, Math.min(1, raw / max)) : 0
+  const fixture = isFixtureProduct(product)
+  const cut = product && (product.model3d === 'sink' || product.model3d === 'basin') ? sinkCutout(product) : undefined
+  const cutInstall = String(product?.params.install ?? 'top')
+  const installLabels: Record<string, string> = { top: '台上安装', undermount: '台下安装', countertop: '台面平嵌', integrated: '一体台面', wall: '挂墙安装' }
+  const check = product
+    ? checkHardwareFit(product, cabinet, {
+      hardware: cabinet.hardware.filter((h) => h.id !== hardware.id), drawers: cabinet.drawers, panels: cabinet.panels, doors: cabinet.doors,
+    }, { ignoreHardwareId: hardware.id })
+    : undefined
   return (
     <Section title={`选中五金 · ${hardware.name}`}>
+      {product && (
+        <>
+          <div className="hw-info">
+            <div><Wrench size={12} /> {HARDWARE_CATEGORY_LABELS[product.category]}{product.subCategory ? ` · ${product.subCategory}` : ''} · {product.brand}{product.model ? ` ${product.model}` : ''}</div>
+            <div>型号：{product.name}（{SPEC_SOURCE_LABELS[product.source]} · {SPEC_CONFIDENCE_LABELS[product.confidence]}）· {MODEL3D_LABELS[product.model3d]}</div>
+            <div>最小适配柜体：宽 {product.minCabinetWidth} × 深 {product.minCabinetDepth} × 高 {product.minCabinetHeight} mm</div>
+            <div>适用柜体：{product.cabinetTypes === 'any' ? '任意柜体类型' : product.cabinetTypes.map((c) => CABINET_CATEGORY_LABELS[c] ?? c).join('、')}</div>
+            {product.conditions.length > 0 && <div>安装条件：{product.conditions.join('；')}</div>}
+            {product.note && <div>备注：{product.note}</div>}
+          </div>
+          {movable && (
+            <>
+              <label className="range-field hw-open-range">
+                <span>{hardwareOpenLabel(product, hardware) || '开合程度'} <em>{Math.round(ratio * 100)}%</em></span>
+                <input type="range" min={0} max={1} step={0.01} value={ratio} aria-label="五金开合程度"
+                  onChange={(e) => setHardwareOpen(cabinet.id, 'hardware', hardware.id, Number(e.target.value))} />
+              </label>
+              <button className="btn primary small full" onClick={() => toggleHardwareOpen(cabinet.id, 'hardware', hardware.id)}>
+                <RotateCw size={13} /> {motion?.type === 'rotate' ? (ratio > 0.02 ? '旋转复位' : '旋转展开') : motion?.type === 'lift' ? (ratio > 0.02 ? '升回' : '下拉降下') : (ratio > 0.02 ? '收回' : '拉出')}
+              </button>
+            </>
+          )}
+          {fixture && (
+            <>
+              <div className="lib-group-title">饰面颜色 / 材质</div>
+              <div className="finish-row" role="group" aria-label="饰面颜色">
+                {FINISH_OPTIONS.map((f) => (
+                  <button key={f.id} type="button" title={`${f.name}（金属度 ${f.metalness} / 粗糙度 ${f.roughness}）`}
+                    className={`finish-swatch ${String(product.params.finish ?? '') === f.id && (!hardware.color || hardware.color === f.color) ? 'active' : ''}`}
+                    style={{ background: f.color }} aria-label={f.name}
+                    onClick={() => update(cabinet.id, hardware.id, { color: f.color, metalness: f.metalness, roughness: f.roughness })} />
+                ))}
+              </div>
+              <label className="color-field hw-color-field"><span>自定义颜色</span>
+                <input type="color" value={toColorInput(hardware.color ?? '#b8bcc0')} aria-label="自定义饰面颜色"
+                  onChange={(e) => update(cabinet.id, hardware.id, { color: e.target.value })} />
+                <em>{hardware.color ?? '默认饰面'}</em>
+              </label>
+              <div className="field-grid">
+                <label className="range-field"><span>金属度 <em>{(hardware.metalness ?? 0.75).toFixed(2)}</em></span>
+                  <input type="range" min={0} max={1} step={0.05} value={hardware.metalness ?? 0.75} aria-label="五金金属度" onChange={(e) => update(cabinet.id, hardware.id, { metalness: Number(e.target.value) })} />
+                </label>
+                <label className="range-field"><span>粗糙度 <em>{(hardware.roughness ?? 0.3).toFixed(2)}</em></span>
+                  <input type="range" min={0} max={1} step={0.05} value={hardware.roughness ?? 0.3} aria-label="五金粗糙度" onChange={(e) => update(cabinet.id, hardware.id, { roughness: Number(e.target.value) })} />
+                </label>
+              </div>
+            </>
+          )}
+          {cut && (
+            <>
+              <div className="lib-group-title">台面开孔与盆胆参数</div>
+              <div className="cut-info">
+                <div><span>台面开孔</span><strong>{cut.width} × {cut.depth} mm</strong></div>
+                <div><span>开孔圆角</span><strong>R{cut.radius}</strong></div>
+                <div><span>盆胆</span><strong>{cut.bowls.length} 个 · {cut.bowlWidth}×{cut.bowlDepth}×{cut.bowlHeight} mm</strong></div>
+                <div><span>龙头孔</span><strong>{cut.faucetHoles} 个 · Ø{cut.faucetHoleDiameter} mm</strong></div>
+                <div><span>下水口径</span><strong>Ø{cut.drainDiameter} mm</strong></div>
+                <div><span>安装方式</span><strong>{installLabels[cutInstall] ?? cutInstall}</strong></div>
+              </div>
+            </>
+          )}
+          {check && (check.errors.length > 0 || check.warnings.length > 0) && (
+            <div className={`fit-check ${check.errors.length ? 'has-error' : ''}`}>
+              <div className="fit-title"><AlertTriangle size={12} /> 按当前柜体尺寸复核</div>
+              <ul>
+                {check.errors.map((err, i) => <li key={`e${i}`} className="fit-err">{err.message}</li>)}
+                {check.warnings.map((w, i) => <li key={`w${i}`} className="fit-warn">{w.message}</li>)}
+              </ul>
+            </div>
+          )}
+          {check && check.ok && check.warnings.length === 0 && (
+            <div className="fit-ok"><Check size={12} /> 当前安装位置与尺寸适配正常</div>
+          )}
+        </>
+      )}
       <div className="field-grid">
         <NumberField label="宽" value={hardware.size[0]} min={1} onChange={(v) => update(cabinet.id, hardware.id, { size: [v, hardware.size[1], hardware.size[2]] })} />
         <NumberField label="高" value={hardware.size[1]} min={1} onChange={(v) => update(cabinet.id, hardware.id, { size: [hardware.size[0], v, hardware.size[2]] })} />
         <NumberField label="深" value={hardware.size[2]} min={1} onChange={(v) => update(cabinet.id, hardware.id, { size: [hardware.size[0], hardware.size[1], v] })} />
-        <NumberField label="旋转角" value={hardware.spin} suffix="°" onChange={(v) => update(cabinet.id, hardware.id, { spin: v })} />
-        <NumberField label="拉出" value={hardware.extended} min={0} onChange={(v) => update(cabinet.id, hardware.id, { extended: Math.max(0, v) })} />
+        {!product && <NumberField label="旋转角" value={hardware.spin} suffix="°" onChange={(v) => update(cabinet.id, hardware.id, { spin: v })} />}
+        {!product && <NumberField label="拉出" value={hardware.extended} min={0} onChange={(v) => update(cabinet.id, hardware.id, { extended: Math.max(0, v) })} />}
       </div>
       <div className="field-grid">
         <NumberField label="X" value={hardware.position[0]} onChange={(v) => update(cabinet.id, hardware.id, { position: [v, hardware.position[1], hardware.position[2]] })} />

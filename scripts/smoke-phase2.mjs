@@ -70,7 +70,7 @@ try {
   log('抽屉拉出/收回切换成功')
 
   // 五金添加与旋转
-  await page.locator('.library-tabs button').filter({ hasText: '五金' }).click()
+  await page.locator('.library-tabs button[title="五金"]').click()
   await page.locator('.lib-item').filter({ hasText: '旋转转盘' }).click()
   await page.waitForTimeout(200)
   const spinInputs = page.locator('.prop-section-body input[type=number]')

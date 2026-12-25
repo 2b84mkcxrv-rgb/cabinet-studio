@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { Box, Layers, DoorOpen, PanelTop, Wrench, Palette, Plus, Upload, Cat, Castle, Grip, Minus, MessageSquarePlus, Type } from 'lucide-react'
+import { Box, Layers, DoorOpen, PanelTop, Wrench, Palette, Plus, Upload, Cat, Castle, Grip, Minus, MessageSquarePlus, Type, Package } from 'lucide-react'
+import { HardwareLibrary } from './HardwareLibrary'
 import { uid } from '../data/factory'
 import { describeAnnotationTarget } from '../engine/annotations'
 import { CATALOG, CAT_HARDWARE, DOOR_TYPES, DRAWER_TYPES, HARDWARE_CATALOG, METAL_HARDWARE, SHAPES } from '../data/catalog'
@@ -8,7 +9,7 @@ import { materialSwatchStyle, shadeColor } from '../utils/materialSwatch'
 import { useStore } from '../store/useStore'
 import type { MaterialType } from '../types'
 
-type Tab = 'cab' | 'shape' | 'panel' | 'door' | 'drawer' | 'hardware' | 'metal' | 'cat' | 'note' | 'material'
+type Tab = 'cab' | 'shape' | 'panel' | 'door' | 'drawer' | 'hardware' | 'hwlib' | 'metal' | 'cat' | 'note' | 'material'
 
 const TABS: Array<{ id: Tab; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: 'cab', name: '柜体', icon: Box },
@@ -17,6 +18,7 @@ const TABS: Array<{ id: Tab; name: string; icon: React.ComponentType<{ size?: nu
   { id: 'door', name: '门板', icon: DoorOpen },
   { id: 'drawer', name: '抽屉', icon: PanelTop },
   { id: 'hardware', name: '五金', icon: Wrench },
+  { id: 'hwlib', name: '五金库', icon: Package },
   { id: 'metal', name: '金属架', icon: Grip },
   { id: 'cat', name: '猫具', icon: Cat },
   { id: 'note', name: '标注', icon: MessageSquarePlus },
@@ -226,7 +228,7 @@ export function LibraryPanel() {
         )}
         {tab === 'hardware' && (
           <div className="lib-list">
-            <div className="lib-hint">点击添加五金组件；没有柜体时自动放进「自由拼装区」，也可对成品柜添加</div>
+            <div className="lib-hint">点击添加五金组件；没有柜体时自动放进「自由拼装区」，也可对成品柜添加。带尺寸/型号的完整参数化型号请到「五金库」选择。</div>
             {['抽拉组件', '旋转五金', '金属支架', '猫具组件', '其他'].map((group) => (
               <div key={group} className="lib-group">
                 <div className="lib-group-title">{group}</div>
@@ -239,8 +241,13 @@ export function LibraryPanel() {
                 ))}
               </div>
             ))}
+            <button className="lib-item" disabled={!project} onClick={() => setTab('hwlib')}>
+              <span className="lib-item-icon"><Package size={16} /></span>
+              <span className="lib-item-main"><strong>打开五金产品库</strong><small>抽屉 / 拉篮 / 转角 / 衣柜 / 门板 / 水槽台盆龙头 · 自动适配校验</small></span>
+            </button>
           </div>
         )}
+        {tab === 'hwlib' && <HardwareLibrary />}
         {tab === 'cat' && (
           <div className="lib-list">
             <div className="lib-hint">一键生成参数化猫爬架 / 猫城堡，也可单独添加组件自由拼装</div>

@@ -170,20 +170,89 @@ export interface Door {
   trace?: Trace
 }
 
-export interface Drawer {
+export type HardwareMotionType = 'pullOut' | 'slide' | 'linkedPull' | 'rotate' | 'lift' | 'swing' | 'fixed'
+
+/** 五金运动学：开启方式、行程与联动关系（长度 mm，角度 °） */
+export interface HardwareMotion {
+  type: HardwareMotionType
+  axis: 'x' | 'y' | 'z'
+  /** 直线行程(mm) 或 旋转角度(°) */
+  range: number
+  /** 开启方向：1=正向(拉出向柜前/顺时针)，-1=反向 */
+  direction: 1 | -1
+  /** 联动件（如魔术转角内篮）：lag=随主件移动的滞后系数，swing=向侧面摆出距离(mm) */
+  linkage?: { lag: number; swing: number }
+}
+
+/** 五金产品来源：厂商公布 / 用户录入 / 系统估算 */
+export type SpecSource = 'manufacturer' | 'user' | 'estimated'
+/** 数据可信度：厂商实测 / 参考规格 / 估算 */
+export type SpecConfidence = 'verified' | 'reference' | 'estimated'
+
+export type HardwareCategory = 'drawer' | 'kitchenBasket' | 'corner' | 'wardrobe' | 'door' | 'sink' | 'basin' | 'faucet'
+
+/** 3D 参数化模型类型（每种模型都有真实外形结构与活动部件，不是简单长方体） */
+export type HardwareModelKey =
+  | 'drawer'
+  | 'basket'
+  | 'magicCorner'
+  | 'carousel'
+  | 'flyfish'
+  | 'rotatingShoe'
+  | 'rotatingHanger'
+  | 'pulloutRack'
+  | 'liftHanger'
+  | 'hangerRod'
+  | 'sink'
+  | 'basin'
+  | 'faucet'
+  | 'hinge'
+  | 'slide'
+  | 'liftSupport'
+  | 'flipSupport'
+  | 'foldingHinge'
+  | 'slidingTrack'
+  | 'linkedDoor'
+
+/** 参数化五金产品（统一数据结构，可被添加进柜体或自由拼装区） */
+export interface HardwareProduct {
   id: string
-  type: DrawerType
   name: string
-  size: Vec3
-  position: Vec3
-  materialId: string
-  visible: boolean
-  extension: number
-  softClose: boolean
-  frontThickness: number
-  /** 手动改过尺寸/位置：重算时保持 */
-  customized?: boolean
-  trace?: Trace
+  category: HardwareCategory
+  subCategory: string
+  brand: string
+  model: string
+  /** 3D 参数化模型 */
+  model3d: HardwareModelKey
+  /** 外形尺寸（mm）：length=宽(X)，width=深(Z)，height=高(Y) */
+  length: number
+  width: number
+  height: number
+  /** 实际安装尺寸（mm），安装所需占用空间 */
+  installWidth: number
+  installDepth: number
+  installHeight: number
+  /** 最小适配柜体尺寸（mm） */
+  minCabinetWidth: number
+  minCabinetDepth: number
+  minCabinetHeight: number
+  /** 安装间隙（mm） */
+  clearance: { side: number; top: number; bottom: number; back: number; front: number }
+  /** 固定安装点（相对安装原点 [左/中/右, 底, 后/中/前] 的局部坐标 mm） */
+  fixedPoints: Vec3[]
+  motion: HardwareMotion
+  openDirection: 'left' | 'right' | 'up' | 'down' | 'front' | 'both' | 'none'
+  /** 适用柜体类型（'any' 表示任意） */
+  cabinetTypes: CabinetCategory[] | 'any'
+  /** 安装条件 / 限制说明 */
+  conditions: string[]
+  /** 结构参数：抽屉侧板厚/底板厚/滑轨长、水槽盆数/内胆、饰面颜色等 */
+  params: Record<string, number | string>
+  source: SpecSource
+  confidence: SpecConfidence
+  note?: string
+  /** 是否为默认库内置产品 */
+  builtin?: boolean
 }
 
 export interface Hardware {
@@ -197,6 +266,39 @@ export interface Hardware {
   visible: boolean
   spin: number
   extended: number
+  /** 关联的参数化五金产品 id；为空时按传统基础五金渲染 */
+  productId?: string
+  /** 饰面覆盖（水槽/台盆/龙头/拉篮等）：颜色、金属度、粗糙度；为空时使用产品/材质默认值 */
+  color?: string
+  roughness?: number
+  metalness?: number
+  trace?: Trace
+}
+
+export interface Drawer {
+  id: string
+  type: DrawerType
+  name: string
+  size: Vec3
+  position: Vec3
+  materialId: string
+  visible: boolean
+  extension: number
+  softClose: boolean
+  frontThickness: number
+  /** 参数化抽屉产品 id（为空时按自动生成板件渲染） */
+  productId?: string
+  /** 侧板厚 / 底板厚 / 背板厚 / 安装间隙（mm） */
+  sideThickness?: number
+  bottomThickness?: number
+  backThickness?: number
+  gap?: number
+  /** 滑轨长度（mm） */
+  slideLength?: number
+  /** 饰面颜色覆盖 */
+  color?: string
+  /** 手动改过尺寸/位置：重算时保持 */
+  customized?: boolean
   trace?: Trace
 }
 
@@ -305,6 +407,8 @@ export interface Project {
   updatedAt: number
   cabinets: Cabinet[]
   materials: Material[]
+  /** 五金产品库（默认产品 + 用户新增/修改，可导入导出 JSON） */
+  hardwareProducts?: HardwareProduct[]
   settings: ProjectSettings
   ai: AISettings
 }
