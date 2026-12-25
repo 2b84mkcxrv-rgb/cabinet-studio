@@ -1,11 +1,11 @@
 import {
   ArrowLeft, Save, Undo2, Redo2, Copy, Trash2, Move3d, Rotate3d, Ruler,
   Download, Box, Home, Eye, EyeOff, Grid3x3, MessageSquarePlus,
-  MousePointer2, DoorOpen, Scissors, LayoutGrid,
+  MousePointer2, DoorOpen, Scissors, LayoutGrid, Factory,
 } from 'lucide-react'
 import { deleteCurrentTarget, useStore } from '../store/useStore'
 
-export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: () => void }) {
+export function Toolbar({ onExport, onHome, onProduction }: { onExport: () => void; onHome: () => void; onProduction?: () => void }) {
   const project = useStore((s) => s.project)
   const saving = useStore((s) => s.saving)
   const tool = useStore((s) => s.tool)
@@ -63,6 +63,7 @@ export function Toolbar({ onExport, onHome }: { onExport: () => void; onHome: ()
       </div>
       <div className="toolbar-right">
         <span className="desktop-hint"><Grid3x3 size={14} /> 网格捕捉 {project?.settings.snap ?? 5}mm</span>
+        {onProduction && <button className="btn" data-open-production onClick={onProduction} title="专业生产中心：板件开料 / 封边 / 孔位 / 板材排版 / 加工图"><Factory size={16} /> 生产中心</button>}
         <button className="btn primary" onClick={onExport}><Download size={16} /> 导出</button>
       </div>
     </header>

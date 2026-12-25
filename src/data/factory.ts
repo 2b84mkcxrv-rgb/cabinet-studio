@@ -1,6 +1,7 @@
 import type { Cabinet, Hardware, HardwareType, Project, ProjectSettings, Vec3 } from '../types'
 import { DEFAULT_MATERIALS } from './materials'
 import { createDefaultHardwareProducts } from './hardwareProducts'
+import { createDefaultProductionSettings } from './production'
 import type { CatalogItem } from './catalog'
 import { calculateCabinet } from '../engine/calc'
 import { shapeOutline } from '../engine/geometry'
@@ -188,6 +189,7 @@ export function createProject(name = '未命名工程'): Project {
     cabinets: [],
     materials: DEFAULT_MATERIALS.map((m) => ({ ...m })),
     hardwareProducts: createDefaultHardwareProducts(),
+    production: createDefaultProductionSettings(),
     settings: { ...DEFAULT_SETTINGS },
     ai: { endpoint: '', model: '', apiKey: '', enabled: false },
   }

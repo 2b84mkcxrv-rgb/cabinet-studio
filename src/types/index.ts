@@ -145,9 +145,15 @@ export interface Panel {
   groupId?: string
   /** 自定义二维轮廓（相对板件中心，单位 mm），配合 extrudeAxis 生成真实异形几何 */
   shapePoints?: Vec2[]
-  extrudeAxis?: 'z' | 'y'
+  extrudeAxis?: 'x' | 'y' | 'z'
+  /** 挤出长度（mm）；缺省用板件厚度。弧形立板/斜顶板用方向轴与长度表达 */
+  extrudeLength?: number
   /** 用户通过手写笔/鼠标拖动等方式手动改过尺寸/位置/旋转：重算柜体时保持该修改 */
   customized?: boolean
+  /** 生产计算：指定板材规格（BoardSpec.id）；为空时按厚度/材质自动匹配 */
+  boardId?: string
+  /** 生产计算：四边封边覆盖（值为 EdgeBandSpec.id；null 表示不封边；未设置的边按板件类型默认规则） */
+  edges?: Partial<Record<EdgeName, string | null>>
   trace?: Trace
 }
 
@@ -165,6 +171,16 @@ export interface Door {
   isOpen: boolean
   openAngle: number
   hingeSide: 'left' | 'right'
+  /** 门板覆盖方式（全盖/半盖/内嵌/平齐）：由门板计算写入 */
+  cover?: DoorCover
+  /** 铰链数量参考（按门高/门重计算） */
+  hingeCount?: number
+  /** 异形门板轮廓（相对门板中心，mm），配合 extrudeAxis/extrudeLength 生成真实异形门板 */
+  shapePoints?: Vec2[]
+  extrudeAxis?: 'x' | 'y' | 'z'
+  extrudeLength?: number
+  /** 门板轮廓是否为弧形（用于异形推拉/弧形门说明） */
+  curved?: boolean
   /** 手动改过尺寸/位置：重算时保持 */
   customized?: boolean
   trace?: Trace
@@ -409,6 +425,8 @@ export interface Project {
   materials: Material[]
   /** 五金产品库（默认产品 + 用户新增/修改，可导入导出 JSON） */
   hardwareProducts?: HardwareProduct[]
+  /** 专业板件生产计算配置（板材/封边/孔位/连接/余量/排版）；旧工程缺省时自动补全 */
+  production?: ProductionSettings
   settings: ProjectSettings
   ai: AISettings
 }
@@ -418,6 +436,187 @@ export interface ProjectMeta {
   name: string
   updatedAt: number
   cabinetCount: number
+}
+
+/* ===================== 专业板件生产计算（第二阶段） ===================== */
+
+/** 板件四条边：front=前边（面向观察者一侧的下边? 统一按板件正面坐标：front=下边/近端，back=上边/远端，left=左边，right=右边） */
+export type EdgeName = 'front' | 'back' | 'left' | 'right'
+
+/** 门板覆盖方式：全盖 / 半盖 / 内嵌 / 平齐安装 */
+export type DoorCover = 'full' | 'half' | 'inset' | 'flush'
+
+/** 板件连接方式：三合一 / 木榫 / 螺丝 / 角码 */
+export type ConnectionType = 'cam' | 'dowel' | 'screw' | 'bracket'
+
+/** 封边带规格 */
+export interface EdgeBandSpec {
+  id: string
+  name: string
+  /** 材质：ABS / PVC / 三聚氰胺 / 实木 / 铝合金 */
+  material: string
+  /** 封边厚度 mm（如 0.8 / 1.0 / 2.0） */
+  thickness: number
+  /** 封边宽度 mm（如 22） */
+  width: number
+  color?: string
+}
+
+/** 板材规格（大板规格 + 材质颜色纹理 + 默认封边 + 单价） */
+export interface BoardSpec {
+  id: string
+  name: string
+  /** 基材：颗粒板 / 多层板 / 密度板 / 生态板 / 实木 / 欧松板 等 */
+  material: string
+  color: string
+  thickness: number
+  /** 大板长度 mm（默认 2440） */
+  length: number
+  /** 大板宽度 mm（默认 1220） */
+  width: number
+  /** 纹理方向：length=纹理沿长度 / width=纹理沿宽度 / none=无纹理方向 */
+  grainDir: 'length' | 'width' | 'none'
+  /** 该板材默认封边带 id */
+  edgeBandId?: string
+  /** 每张大板参考单价（元） */
+  pricePerSheet?: number
+}
+
+/** 加工余量规则（mm） */
+export interface AllowanceRules {
+  /** 开料余量：每边额外留量（后续修边/铣型去除） */
+  cut: number
+  /** 封边补偿系数（封边厚度 × 系数；0=不补偿，1=按封边厚补偿开料尺寸） */
+  edge: number
+  /** 开槽余量：槽宽/槽深补偿 */
+  groove: number
+  /** 铣型余量：每边铣型留量 */
+  milling: number
+  /** 安装间隙：板件之间默认安装留缝 */
+  install: number
+}
+
+/** 铰链孔位/数量规则（mm） */
+export interface HingeRules {
+  /** 铰链杯孔径（标准 35） */
+  cupDiameter: number
+  /** 铰链杯孔深（标准 13） */
+  cupDepth: number
+  /** 杯孔中心距门板侧边距离（标准 22.5，范围 3~8 由底座决定） */
+  edgeDistance: number
+  /** 底座固定孔中心距侧板前沿距离（标准 37） */
+  plateOffset: number
+  /** 底座两孔间距（标准 32 系统） */
+  holeSpacing: number
+  /** 适用门板最小/最大厚度 */
+  minThickness: number
+  maxThickness: number
+}
+
+export interface SlideRules {
+  /** 滑轨固定孔直径（标准 5） */
+  holeDiameter: number
+  /** 最前孔距侧板前沿距离 */
+  frontOffset: number
+  /** 每侧固定孔数量 */
+  holesPerSide: number
+  /** 孔间距 */
+  spacing: number
+  /** 最后孔距侧板后沿最小距离（不足时减少孔数） */
+  rearOffset: number
+}
+
+export interface BackGrooveRules {
+  enabled: boolean
+  /** 槽宽（背板厚 + 余量） */
+  width: number
+  /** 槽深 */
+  depth: number
+  /** 槽中心距板件后沿距离 */
+  fromBack: number
+}
+
+export interface ShelfPinRules {
+  diameter: number
+  depth: number
+  /** 32mm 系统孔间距 */
+  pitch: number
+  /** 距前后沿距离 */
+  fromFront: number
+  fromBack: number
+}
+
+export interface NestingRules {
+  sheetLength: number
+  sheetWidth: number
+  /** 锯缝宽度 */
+  kerf: number
+  /** 板件间距（除锯缝外额外留缝） */
+  spacing: number
+  /** 大板四边修边量 */
+  trim: number
+  allowRotate: boolean
+  /** 是否按纹理方向限制旋转 */
+  respectGrain: boolean
+}
+
+/** 加工特征类型 */
+export type MachiningType =
+  | 'hingeCup' | 'hingePlate' | 'slideHole' | 'hardwareHole' | 'handleHole'
+  | 'backGroove' | 'groove' | 'roundHole' | 'slot' | 'notch' | 'chamfer'
+  | 'shelfPin' | 'cam' | 'dowel' | 'screw' | 'bracket' | 'cutout'
+
+/**
+ * 加工特征（孔位/槽/缺口等）。坐标以板件「成品正面」左下角为原点：
+ * x 沿板件正面宽度方向（0..成品长），y 沿高度方向（0..成品宽），单位 mm。
+ */
+export interface MachiningFeature {
+  id: string
+  panelId: string
+  type: MachiningType
+  name: string
+  x: number
+  y: number
+  /** 圆孔径 / 槽宽 / 缺口宽 */
+  diameter?: number
+  depth?: number
+  /** 槽/长孔/缺口长度 */
+  length?: number
+  /** 槽/缺口 宽（未给时用 diameter） */
+  width?: number
+  /** 方向角度（度，0=沿 x 轴） */
+  angle?: number
+  /** 关联对象 id（门板 / 抽屉 / 五金实例 / 相邻板件） */
+  refId?: string
+  note?: string
+  /** 用户自定义添加 */
+  custom?: boolean
+}
+
+/** 项目级专业生产配置 */
+export interface ProductionSettings {
+  /** 基础模式 / 高级模式 */
+  mode: 'basic' | 'advanced'
+  boards: BoardSpec[]
+  defaultBoardId: string
+  edgeBands: EdgeBandSpec[]
+  defaultEdgeBandId: string
+  allowances: AllowanceRules
+  doorCover: DoorCover
+  connection: ConnectionType
+  hinge: HingeRules
+  slide: SlideRules
+  backGroove: BackGrooveRules
+  shelfPin: ShelfPinRules
+  sheet: NestingRules
+  /** 用户自定义加工特征（按板件 id 分组，叠加在规则生成特征之上） */
+  customFeatures?: Record<string, MachiningFeature[]>
+  /** 被用户删除（停用）的规则生成特征 id */
+  disabledFeatures?: string[]
+  /** 用户对规则生成特征的修改（如移动位置/改孔径） */
+  featureEdits?: Record<string, Partial<MachiningFeature>>
+  /** 工艺数据可信度：reference=参考规则（默认）；production=用户已按实际设备工艺标定 */
+  ruleConfidence?: 'reference' | 'production'
 }
 
 export type ViewMode = '3d' | 'front' | 'side' | 'top' | 'structure' | 'outline'

@@ -10,6 +10,7 @@ import { View2D } from './View2D'
 import { ExportDialog } from './ExportDialog'
 import { AISettings } from './AISettings'
 import { DeleteDialog } from './DeleteDialog'
+import { ProductionCenter } from './ProductionCenter'
 
 const VIEWS: Array<{ id: ViewMode; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: '3d', name: '3D 视图', icon: Box },
@@ -32,6 +33,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
   const [exportOpen, setExportOpen] = useState(false)
   const [aiOpen, setAIOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [prodOpen, setProdOpen] = useState(false)
   const [mobileLibrary, setMobileLibrary] = useState(false)
   const [mobileProperties, setMobileProperties] = useState(false)
 
@@ -64,7 +66,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
 
   return (
     <div className="editor">
-      <Toolbar onExport={() => setExportOpen(true)} onHome={onHome} />
+      <Toolbar onExport={() => setExportOpen(true)} onHome={onHome} onProduction={() => setProdOpen(true)} />
       <div className={`editor-body ${mobileLibrary ? 'show-library' : ''} ${mobileProperties ? 'show-properties' : ''}`}>
         <div
           className={`mobile-scrim ${mobileLibrary || mobileProperties ? 'visible' : ''}`}
@@ -117,6 +119,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
       {exportOpen && <ExportDialog onClose={() => setExportOpen(false)} />}
       {deleteOpen && <DeleteDialog onClose={closeDeleteDialog} />}
       {aiOpen && <AISettings onClose={() => setAIOpen(false)} />}
+      {prodOpen && <ProductionCenter onClose={() => setProdOpen(false)} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   )

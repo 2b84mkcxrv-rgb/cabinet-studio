@@ -256,8 +256,8 @@ interface PartProps {
 function PanelMesh({ panel, materials, wireframe, selected, onSelect, startDrag, cabinet }: PartProps & { panel: Panel; materials: Material[] }) {
   const geometry = useMemo(() => {
     if (!panel.shapePoints?.length) return null
-    return makeExtrudeGeometry(panel.shapePoints, panel.thickness, panel.extrudeAxis ?? 'z')
-  }, [panel.shapePoints, panel.thickness, panel.extrudeAxis])
+    return makeExtrudeGeometry(panel.shapePoints, panel.extrudeLength ?? panel.thickness, panel.extrudeAxis ?? 'z')
+  }, [panel.shapePoints, panel.thickness, panel.extrudeAxis, panel.extrudeLength])
   useEffect(() => () => geometry?.dispose(), [geometry])
   const mat = materialProps(findMaterial(materials, panel.materialId), wireframe)
   return (

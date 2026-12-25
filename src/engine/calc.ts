@@ -1,5 +1,5 @@
 import type {
-  Cabinet, DoorType,
+  Cabinet, DoorType, DoorCover,
   CabinetRule,
   Door,
   Drawer,
@@ -12,6 +12,7 @@ import type {
 } from '../types'
 import { edgeLength, ensureCCW, outwardNormal, outlineBounds, shapeOutline, clamp } from './geometry'
 import { generateStructure } from './structures'
+import { hingeCountFor } from './features'
 
 export const RULES: CabinetRule[] = [
   {
@@ -330,17 +331,25 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
       )
     }
 
-    // 门板
+    // 门板：按覆盖方式（全盖/半盖/内嵌/平齐）计算宽度、高度、厚度、门缝与铰链数量
     const doorType = String(cabinet.shapeParams.doorType ?? 'leftHinge') as DoorType
+    const cover = String(cabinet.shapeParams.doorCover ?? 'full') as DoorCover
     if (rule.doorLayout !== 'none' && doorType !== 'open') {
       let count = 1
       if (rule.doorLayout === 'double') count = 2
       if (rule.doorLayout === 'split') count = Math.max(1, Math.round(W / 500))
       if (doorType === 'sliding') count = 2
+      if (doorType === 'folding') count = 2
       const zoneH = H - TOE
-      const eachW = (W - GAP * (count + 1)) / count
+      // 覆盖量：全盖=盖住侧板/顶底板全部厚度；半盖=各盖一半；内嵌/平齐=门板位于柜体内部
+      const sideInset = cover === 'full' ? 0 : cover === 'half' ? T / 2 : T
+      const vertInset = cover === 'full' ? 0 : cover === 'half' ? T / 2 : T
+      const usableW = W - 2 * sideInset
+      const eachW = (usableW - GAP * (count + 1)) / count
+      const doorH = zoneH - 2 * vertInset - GAP * 2
+      const z0 = cover === 'inset' || cover === 'flush' ? D - DT / 2 : D + DT / 2 + GAP
       for (let i = 0; i < count; i++) {
-        const x = GAP + eachW * i + GAP * i + eachW / 2
+        const x = sideInset + GAP + eachW / 2 + i * (eachW + GAP)
         const isGlass = doorType === 'glass'
         const isDouble = doorType === 'double' || doorType === 'sliding'
         const hingeSide: 'left' | 'right' = isDouble ? (i === 0 ? 'left' : 'right') : doorType === 'rightHinge' ? 'right' : 'left'
@@ -348,8 +357,8 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
           id: `${prefix}-door-${i}`,
           type: doorType as Door['type'],
           name: `门板 ${i + 1}`,
-          size: [eachW, zoneH - GAP * 2, DT],
-          position: [x, TOE + zoneH / 2, D + DT / 2 + GAP],
+          size: [Math.max(20, eachW), Math.max(20, doorH), DT],
+          position: [x, TOE + vertInset + GAP + Math.max(20, doorH) / 2, z0],
           rotation: [0, 0, 0],
           thickness: DT,
           gap: GAP,
@@ -358,7 +367,9 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
           isOpen: false,
           openAngle: doorType === 'liftUp' ? -75 : doorType === 'flipDown' ? 75 : -95,
           hingeSide,
-          trace: trace('door.width = (W - gap*(n+1))/n', { W, GAP, n: count }, eachW, rid),
+          cover,
+          hingeCount: hingeCountFor(Math.max(20, doorH), cover, doorType),
+          trace: trace('door.width = (W - 2*coverInset - gap*(n+1))/n', { W, GAP, n: count, T, inset: sideInset }, eachW, rid),
         })
       }
     }
@@ -384,20 +395,26 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
           { rotation: [0, angle, 0] }),
       )
       if (facingFront && cabinet.shelfCount > 0) {
+        const edgeCover = String(cabinet.shapeParams.doorCover ?? 'full') as DoorCover
+        const edgeDoorType = String(cabinet.shapeParams.doorType ?? 'leftHinge') as DoorType
+        const edgeShrink = edgeCover === 'full' ? 0 : edgeCover === 'half' ? T / 2 : T
+        const edgeH = H - GAP * 2 - edgeShrink * 2
         doors.push({
           id: `${prefix}-door-edge-${i}`,
-          type: String(cabinet.shapeParams.doorType ?? 'leftHinge') as DoorType,
+          type: edgeDoorType as DoorType,
           name: `异形门板 ${i + 1}`,
-          size: [L - GAP * 2, H - GAP * 2, DT],
-          position: [midX + n[0] * (DT / 2 + GAP), H / 2, midZ + n[1] * (DT / 2 + GAP)],
+          size: [L - GAP * 2 - edgeShrink * 2, edgeH, DT],
+          position: [midX + n[0] * (DT / 2 + GAP - (edgeCover === 'inset' || edgeCover === 'flush' ? T : 0)), H / 2, midZ + n[1] * (DT / 2 + GAP - (edgeCover === 'inset' || edgeCover === 'flush' ? T : 0))],
           rotation: [0, angle, 0],
           thickness: DT,
           gap: GAP,
           materialId: cabinet.materialId,
           visible: true,
           isOpen: false,
-          openAngle: -95,
-          hingeSide: 'left',
+          openAngle: edgeDoorType === 'liftUp' ? -75 : edgeDoorType === 'flipDown' ? 75 : -95,
+          hingeSide: edgeDoorType === 'rightHinge' ? 'right' : 'left',
+          cover: edgeCover,
+          hingeCount: hingeCountFor(edgeH, edgeCover, edgeDoorType),
           trace: trace('edge door.width = L - 2*gap', { L, GAP }, L - GAP * 2, rid),
         })
       }

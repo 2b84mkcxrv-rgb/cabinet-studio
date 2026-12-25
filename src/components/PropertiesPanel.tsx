@@ -7,6 +7,8 @@ import { uid } from '../data/factory'
 import { addVertex, removeVertex } from '../engine/geometry'
 import { describeAnnotationTarget, resolveAnnotation } from '../engine/annotations'
 import { checkHardwareFit, hardwareOpenLabel, isFixtureProduct, sinkCutout } from '../engine/hardware'
+import { hingeCountFor } from '../engine/features'
+import { DOOR_COVER_LABELS } from '../data/production'
 import {
   CABINET_CATEGORY_LABELS, FINISH_OPTIONS, HARDWARE_CATEGORY_LABELS, MODEL3D_LABELS,
   SPEC_CONFIDENCE_LABELS, SPEC_SOURCE_LABELS, findHardwareProduct,
@@ -434,6 +436,10 @@ function PanelProps({ cabinet, panel, update, remove }: {
 function DoorProps({ cabinet, door, update, toggle }: {
   cabinet: Cabinet; door: Door; update: (c: string, id: string, p: Partial<Door>) => void; toggle: () => void
 }) {
+  const production = useStore((s) => s.project?.production)
+  const cover: NonNullable<Door['cover']> = (cabinet.shapeParams?.doorCover as NonNullable<Door['cover']> | undefined) ?? production?.doorCover ?? 'full'
+  const autoHinges = hingeCountFor(door.size[1], cover, door.type)
+  const hingeCount = door.hingeCount ?? autoHinges
   return (
     <Section title={`选中门板 · ${door.name}`}>
       <label className="field"><span>开门方式</span><select value={door.type} onChange={(e) => update(cabinet.id, door.id, { type: e.target.value as Door['type'] })}>
@@ -445,7 +451,9 @@ function DoorProps({ cabinet, door, update, toggle }: {
         <NumberField label="厚度" value={door.thickness} min={1} onChange={(v) => update(cabinet.id, door.id, { thickness: v })} />
         <NumberField label="门缝" value={door.gap} min={0} onChange={(v) => update(cabinet.id, door.id, { gap: v })} />
         <NumberField label="开启角度" value={door.openAngle} suffix="°" onChange={(v) => update(cabinet.id, door.id, { openAngle: v })} />
+        <NumberField label="铰链数量" value={hingeCount} min={0} suffix="个" onChange={(v) => update(cabinet.id, door.id, { hingeCount: v > 0 ? Math.round(v) : undefined })} />
       </div>
+      <div className="field-note">覆盖方式：{DOOR_COVER_LABELS[cover]}（{autoHinges} 个铰链为参考值，数量填 0 恢复自动；在「生产中心 → 孔位与工艺」可整体切换覆盖方式）</div>
       <label className="field"><span>铰链侧</span><select value={door.hingeSide} onChange={(e) => update(cabinet.id, door.id, { hingeSide: e.target.value as 'left' | 'right' })}>
         <option value="left">左侧</option><option value="right">右侧</option>
       </select></label>

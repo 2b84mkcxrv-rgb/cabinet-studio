@@ -1,8 +1,9 @@
 import { create } from 'zustand'
 import type {
-  AddBoardKind, Annotation, AnnotationTarget, Cabinet, Door, Drawer, Hardware, HardwareProduct, Material, Panel, Project, ProjectMeta, SelectScope, ToolMode, Vec3, ViewMode,
+  AddBoardKind, Annotation, AnnotationTarget, BoardSpec, Cabinet, Door, DoorCover, Drawer, EdgeBandSpec, Hardware, HardwareProduct, MachiningFeature, Material, Panel, ProductionSettings, Project, ProjectMeta, SelectScope, ToolMode, Vec3, ViewMode,
 } from '../types'
 import { DEFAULT_MATERIALS } from '../data/materials'
+import { createDefaultProductionSettings, normalizeProductionSettings } from '../data/production'
 import { calculateCabinet } from '../engine/calc'
 import { applyCutJobs, buildWorldCutJobs } from '../engine/cut'
 import type { CutJob, CutSpec } from '../engine/cut'
@@ -141,6 +142,24 @@ interface StudioState {
   removeAnnotation: (cabinetId: string, id: string) => void
 
   setSettings: (patch: Partial<Project['settings']>) => void
+  /** 更新专业生产配置（板材/封边/孔位/连接/余量/排版）；不重算柜体几何 */
+  updateProduction: (patch: Partial<ProductionSettings>) => void
+  /** 门板覆盖方式：设置到整工程（或指定柜体），并重算受影响门板尺寸与铰链数量 */
+  setDoorCover: (cover: DoorCover, cabinetId?: string) => void
+  addBoard: (board: BoardSpec) => void
+  updateBoard: (id: string, patch: Partial<BoardSpec>) => void
+  removeBoard: (id: string) => void
+  addEdgeBand: (band: EdgeBandSpec) => void
+  updateEdgeBand: (id: string, patch: Partial<EdgeBandSpec>) => void
+  removeEdgeBand: (id: string) => void
+  /** 孔位编辑器：新增自定义加工特征 */
+  addFeature: (panelId: string, feature: Omit<MachiningFeature, 'id' | 'panelId' | 'custom'>) => string
+  /** 孔位编辑器：修改特征（规则生成的特征写入覆盖，自定义特征直接修改） */
+  updateFeature: (panelId: string, featureId: string, patch: Partial<MachiningFeature>) => void
+  /** 孔位编辑器：删除特征（规则生成的特征停用，自定义特征移除） */
+  removeFeature: (panelId: string, featureId: string) => void
+  /** 恢复某板件被停用/修改的规则特征并清空自定义特征 */
+  resetFeatures: (panelId: string) => void
   addMaterial: (material: Project['materials'][number]) => void
   updateMaterial: (id: string, patch: Partial<Project['materials'][number]>) => void
   /**
@@ -212,6 +231,7 @@ function normalizeProject(p: Project): Project {
   return {
     ...p,
     hardwareProducts,
+    production: normalizeProductionSettings(p.production),
     cabinets: p.cabinets.map((c) => {
       const base = { ...c, hardware: c.hardware ?? [] }
       return {
@@ -323,6 +343,8 @@ export const useStore = create<StudioState>((set, get) => ({
       project.cabinets = project.cabinets.map(calculateCabinet)
       const normalized = normalizeProject(project)
       project.cabinets = normalized.cabinets
+      project.production = normalized.production
+      project.hardwareProducts = normalized.hardwareProducts
       localStorage.setItem('cabinet-studio-last', project.id)
       set({ project, selectedCabinetId: project.cabinets[0]?.id ?? null, selection: null, history: [], future: [] })
       scheduleAutosave(get, set)
@@ -997,6 +1019,122 @@ export const useStore = create<StudioState>((set, get) => ({
   },
 
   setSettings: (patch) => mutate(get, set, (p) => ({ ...p, settings: { ...p.settings, ...patch } })),
+  updateProduction: (patch) => mutate(get, set, (p) => ({
+    ...p,
+    production: normalizeProductionSettings({ ...(p.production ?? createDefaultProductionSettings()), ...patch }),
+  }), { recalc: false }),
+  setDoorCover: (cover, cabinetId) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings({ ...(p.production ?? createDefaultProductionSettings()), doorCover: cover })
+    return {
+      ...p,
+      production,
+      cabinets: p.cabinets.map((c) => {
+        if (c.freeform) return c
+        if (cabinetId && c.id !== cabinetId) return c
+        return { ...c, shapeParams: { ...c.shapeParams, doorCover: cover } }
+      }),
+    }
+  }),
+  addBoard: (board) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+    const boards = [...production.boards, board]
+    return { ...p, production: { ...production, boards, defaultBoardId: production.defaultBoardId || board.id } }
+  }, { recalc: false }),
+  updateBoard: (id, patch) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+    return { ...p, production: { ...production, boards: production.boards.map((b) => (b.id === id ? { ...b, ...patch } : b)) } }
+  }, { recalc: false }),
+  removeBoard: (id) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+    if (production.boards.length <= 1) return p
+    const boards = production.boards.filter((b) => b.id !== id)
+    return {
+      ...p,
+      production: {
+        ...production,
+        boards,
+        defaultBoardId: production.defaultBoardId === id ? boards[0].id : production.defaultBoardId,
+      },
+    }
+  }, { recalc: false }),
+  addEdgeBand: (band) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+    return { ...p, production: { ...production, edgeBands: [...production.edgeBands, band] } }
+  }, { recalc: false }),
+  updateEdgeBand: (id, patch) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+    return { ...p, production: { ...production, edgeBands: production.edgeBands.map((b) => (b.id === id ? { ...b, ...patch } : b)) } }
+  }, { recalc: false }),
+  removeEdgeBand: (id) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+    if (production.edgeBands.length <= 1) return p
+    const edgeBands = production.edgeBands.filter((b) => b.id !== id)
+    const boards = production.boards.map((b) => (b.edgeBandId === id ? { ...b, edgeBandId: undefined } : b))
+    return {
+      ...p,
+      production: {
+        ...production, edgeBands, boards,
+        defaultEdgeBandId: production.defaultEdgeBandId === id ? edgeBands[0].id : production.defaultEdgeBandId,
+      },
+    }
+  }, { recalc: false }),
+  addFeature: (panelId, feature) => {
+    const id = `custom:${panelId}:${uid().slice(0, 8)}`
+    mutate(get, set, (p) => {
+      const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+      const list = production.customFeatures?.[panelId] ?? []
+      return {
+        ...p,
+        production: { ...production, customFeatures: { ...(production.customFeatures ?? {}), [panelId]: [...list, { ...feature, id, panelId, custom: true }] } },
+      }
+    }, { recalc: false })
+    return id
+  },
+  updateFeature: (panelId, featureId, patch) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+    const custom = production.customFeatures ?? {}
+    const customList = custom[panelId]
+    if (customList?.some((f) => f.id === featureId)) {
+      const clean = { ...patch }
+      delete clean.id; delete clean.panelId; delete clean.type
+      return {
+        ...p,
+        production: {
+          ...production,
+          customFeatures: { ...custom, [panelId]: customList.map((f) => (f.id === featureId ? { ...f, ...clean } : f)) },
+        },
+      }
+    }
+    const clean = { ...patch }
+    delete clean.id; delete clean.panelId
+    const prev = production.featureEdits?.[featureId] ?? {}
+    return {
+      ...p,
+      production: { ...production, featureEdits: { ...(production.featureEdits ?? {}), [featureId]: { ...prev, ...clean } } },
+    }
+  }, { recalc: false }),
+  removeFeature: (panelId, featureId) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+    const custom = production.customFeatures ?? {}
+    const customList = custom[panelId]
+    if (customList?.some((f) => f.id === featureId)) {
+      return { ...p, production: { ...production, customFeatures: { ...custom, [panelId]: customList.filter((f) => f.id !== featureId) } } }
+    }
+    const disabled = new Set(production.disabledFeatures ?? [])
+    disabled.add(featureId)
+    const edits = { ...(production.featureEdits ?? {}) }
+    delete edits[featureId]
+    return { ...p, production: { ...production, disabledFeatures: [...disabled], featureEdits: edits } }
+  }, { recalc: false }),
+  resetFeatures: (panelId) => mutate(get, set, (p) => {
+    const production = normalizeProductionSettings(p.production ?? createDefaultProductionSettings())
+    const disabled = (production.disabledFeatures ?? []).filter((id) => !id.startsWith(`${panelId}:`))
+    const edits: Record<string, Partial<MachiningFeature>> = {}
+    for (const [k, v] of Object.entries(production.featureEdits ?? {})) if (!k.startsWith(`${panelId}:`)) edits[k] = v
+    const custom = { ...(production.customFeatures ?? {}) }
+    delete custom[panelId]
+    return { ...p, production: { ...production, disabledFeatures: disabled, featureEdits: edits, customFeatures: custom } }
+  }, { recalc: false }),
   addMaterial: (material) => mutate(get, set, (p) => ({ ...p, materials: [...p.materials, material] }), { recalc: false }),
   updateMaterial: (id, patch) => mutate(get, set, (p) => ({
     ...p,

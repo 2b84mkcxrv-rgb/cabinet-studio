@@ -209,3 +209,105 @@ export function downloadDataUrl(dataUrl: string, filename: string) {
   a.click()
   a.remove()
 }
+
+/* ===================== 第二阶段：专业板件生产导出 ===================== */
+
+import { computeProduction } from '../engine/production'
+import type { ProductionPart, ProductionReport } from '../engine/production'
+import type { NestProjectResult } from '../engine/nesting'
+import { EDGE_LABELS, MACHINING_TYPE_LABELS, normalizeProductionSettings } from '../data/production'
+import type { ProductionSettings } from '../types'
+
+function reportOf(project: Project, report?: ProductionReport): { report: ProductionReport; production: ProductionSettings } {
+  const production = normalizeProductionSettings(project.production)
+  return { report: report ?? computeProduction(project.cabinets, production), production }
+}
+
+const mm = (v: number) => Math.round(v * 10) / 10
+
+function edgesText(p: ProductionPart): string {
+  return p.edges.map((e) => `${EDGE_LABELS[e.edge]}:${e.banded ? e.bandName : '不封'}`).join(' / ')
+}
+
+/** 开料清单 CSV：区分成品尺寸 / 开料尺寸 / 封边后尺寸 / 封边 / 孔位数 */
+export function exportProductionCSV(project: Project, reportInput?: ProductionReport) {
+  const { report } = reportOf(project, reportInput)
+  const header = ['柜体', '部件', '类型', '板件类别', '板材规格', '基材', '颜色', '形状', '成品长(mm)', '成品宽(mm)', '厚度(mm)', '开料长(mm)', '开料宽(mm)', '封边后长(mm)', '封边后宽(mm)', '开料余量(mm)', '封边补偿(mm)', '四边封边', '封边总长(mm)', '面积(m²)', '纹理方向', '孔位/加工数', '备注']
+  const lines = [header.join(',')]
+  for (const p of report.parts) {
+    lines.push([
+      p.cabinetName, p.name, p.origin === 'door' ? '门板' : '板件', p.kind, p.boardName, p.boardMaterial, p.boardColor,
+      p.shape === 'polygon' ? `异形(${p.pointCount}节点)` : '矩形',
+      mm(p.finished.length), mm(p.finished.width), p.finished.thickness,
+      mm(p.cut.length), mm(p.cut.width), mm(p.afterEdge.length), mm(p.afterEdge.width),
+      p.allowance.cut, mm(p.allowance.edgeX), edgesText(p), mm(p.bandedLength), mm(p.area / 10000), p.grain,
+      p.features.length, p.warnings.join('；'),
+    ].map(csvCell).join(','))
+  }
+  downloadBlob('\ufeff' + lines.join('\n'), `${project.name}-开料清单.csv`, 'text/csv;charset=utf-8')
+}
+
+/** 封边清单 CSV */
+export function exportEdgeBandCSV(project: Project, reportInput?: ProductionReport) {
+  const { report } = reportOf(project, reportInput)
+  const lines = [['封边带', '厚度(mm)', '总长度(mm)', '总长度(m)', '封边边数'].join(',')]
+  for (const e of report.edgeSummary) {
+    lines.push([e.name, e.thickness, mm(e.length), mm(e.length / 1000), e.count].map(csvCell).join(','))
+  }
+  lines.push('')
+  lines.push(['柜体', '部件', '边', '封边带', '长度(mm)'].join(','))
+  for (const p of report.parts) {
+    for (const e of p.edges) {
+      if (!e.banded) continue
+      lines.push([p.cabinetName, p.name, EDGE_LABELS[e.edge], e.bandName, mm(e.length)].map(csvCell).join(','))
+    }
+  }
+  downloadBlob('\ufeff' + lines.join('\n'), `${project.name}-封边清单.csv`, 'text/csv;charset=utf-8')
+}
+
+/** 孔位与加工特征清单 CSV */
+export function exportFeaturesCSV(project: Project, reportInput?: ProductionReport) {
+  const { report } = reportOf(project, reportInput)
+  const lines = [['柜体', '板件', '孔位类型', '名称', 'X(mm)', 'Y(mm)', '孔径(mm)', '深度(mm)', '长度(mm)', '宽度(mm)', '角度(°)', '关联对象', '来源', '备注'].join(',')]
+  for (const p of report.parts) {
+    for (const f of p.features) {
+      lines.push([
+        p.cabinetName, p.name, MACHINING_TYPE_LABELS[f.type] ?? f.type, f.name, mm(f.x), mm(f.y),
+        f.diameter ?? '', f.depth ?? '', f.length ?? '', f.width ?? '', f.angle ?? '', f.refId ?? '',
+        f.custom ? '自定义' : '规则生成', f.note ?? '',
+      ].map(csvCell).join(','))
+    }
+  }
+  downloadBlob('\ufeff' + lines.join('\n'), `${project.name}-孔位加工清单.csv`, 'text/csv;charset=utf-8')
+}
+
+/** 排版结果 CSV */
+export function exportNestingCSV(project: Project, nest: NestProjectResult) {
+  const lines = [['板材规格', '大板张数', '单张(长×宽 mm)', '板件位置序号', '板件', 'X(mm)', 'Y(mm)', '宽(mm)', '高(mm)', '旋转90°', '本张利用率(%)', '成本(元)'].join(',')]
+  for (const g of nest.groups) {
+    if (!g.result.sheets.length) {
+      lines.push([g.boardName, 0, `${g.result.sheets[0]?.sheetLength ?? ''}×${g.result.sheets[0]?.sheetWidth ?? ''}`, '', '', '', '', '', '', '', '', 0].map(csvCell).join(','))
+      continue
+    }
+    for (const s of g.result.sheets) {
+      for (const p of s.placements) {
+        lines.push([
+          g.boardName, g.result.sheetCount, `${s.sheetLength}×${s.sheetWidth}`, `第 ${s.index + 1} 张`, p.label ?? p.itemId,
+          mm(p.x), mm(p.y), mm(p.width), mm(p.height), p.rotated ? '是' : '否', mm(s.utilization * 100), g.cost,
+        ].map(csvCell).join(','))
+      }
+    }
+    for (const u of g.result.unplaced) {
+      lines.push([g.boardName, g.result.sheetCount, '', '未排版', u.label ?? u.id, '', '', mm(u.width), mm(u.height), '', '', g.cost].map(csvCell).join(','))
+    }
+  }
+  lines.push('')
+  lines.push(['合计', '大板张数', '利用率(%)', '材料成本(元)', '未排版件数'].join(','))
+  lines.push([project.name, nest.totals.sheetCount, mm(nest.totals.utilization * 100), nest.totals.cost, nest.totals.unplaced].map(csvCell).join(','))
+  downloadBlob('\ufeff' + lines.join('\n'), `${project.name}-板材排版.csv`, 'text/csv;charset=utf-8')
+}
+
+/** 下载 SVG 字符串（加工图纸 / 排版预览） */
+export function exportSvgFile(svg: string, filename: string) {
+  downloadBlob(svg, filename, 'image/svg+xml;charset=utf-8')
+}
