@@ -44,6 +44,8 @@ interface StudioState {
   showDoors: boolean
   wireframe: boolean
   measuring: boolean
+  /** 是否一键隐藏全部文字说明 / 标注 */
+  annotationsHidden: boolean
   history: Project[]
   future: Project[]
   saving: boolean
@@ -53,6 +55,10 @@ interface StudioState {
   /** 异形轮廓编辑器是否打开 */
   outlineOpen: boolean
   setOutlineOpen: (open: boolean) => void
+  /** 板件笔触编辑：当前打开的柜体与板件 */
+  boardCut: { cabinetId: string; panelId: string } | null
+  openBoardCut: (cabinetId: string, panelId: string) => void
+  closeBoardCut: () => void
   /** 自由画柜（画线成柜）工作台是否打开 */
   sketchOpen: boolean
   /** 正在重新编辑的画柜柜体 id；为空表示新建画柜 */
@@ -117,6 +123,7 @@ interface StudioState {
   toggleDoors: () => void
   toggleWireframe: () => void
   toggleMeasuring: () => void
+  toggleAnnotationsHidden: () => void
 
   updatePanel: (cabinetId: string, id: string, patch: Partial<Panel>) => void
   addPanel: (cabinetId: string) => void
@@ -272,12 +279,14 @@ export const useStore = create<StudioState>((set, get) => ({
   showDoors: true,
   wireframe: false,
   measuring: false,
+  annotationsHidden: false,
   history: [],
   future: [],
   saving: false,
   toast: null,
   deleteOpen: false,
   outlineOpen: false,
+  boardCut: null,
   sketchOpen: false,
   sketchCabinetId: null,
   selectScope: 'part',
@@ -449,6 +458,8 @@ export const useStore = create<StudioState>((set, get) => ({
   },
   closeDeleteDialog: () => set({ deleteOpen: false }),
   setOutlineOpen: (open) => set({ outlineOpen: open }),
+  openBoardCut: (cabinetId, panelId) => set({ boardCut: { cabinetId, panelId } }),
+  closeBoardCut: () => set({ boardCut: null }),
   openSketch: (cabinetId = null) => {
     if (!get().project) get().newProject('自由画柜')
     set({ sketchOpen: true, sketchCabinetId: cabinetId ?? null })
@@ -566,7 +577,7 @@ export const useStore = create<StudioState>((set, get) => ({
     patch.selection = state.selectScope === 'part' ? { kind: 'panel', id } : null
     if (!options.keepTool) patch.tool = 'select'
     set(patch)
-    const label = kind === 'board' ? '背景板' : kind === 'divider' ? '自由竖板' : '自由层板'
+    const label = kind === 'board' ? '背景板' : kind === 'wall' ? '模拟墙' : kind === 'divider' ? '自由竖板' : '自由层板'
     get().showToast(kind === 'board'
       ? `已添加「${label}」，拖手柄调大小，用「移动」摆到任意位置`
       : `已添加「${label}」，拖手柄调大小，用「移动」摆到任意位置`)
@@ -580,7 +591,7 @@ export const useStore = create<StudioState>((set, get) => ({
     if (!project || !cab) return null
     if (cab.freeform) return null
     const id = uid()
-    const boardKind = kind === 'board' ? 'shelf' : kind
+    const boardKind = kind === 'board' || kind === 'wall' ? 'shelf' : kind
     const panel = createManualBoard(cab, boardKind, point, id, project.settings.snap)
     if (!panel) return null
     mutate(get, set, (p) => ({
@@ -666,7 +677,7 @@ export const useStore = create<StudioState>((set, get) => ({
           if (kind === 'panel') return { ...c, panels: c.panels.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
           if (kind === 'door') return { ...c, doors: c.doors.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
           if (kind === 'drawer') return { ...c, drawers: c.drawers.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
-          return { ...c, hardware: c.hardware.map((p) => (p.id === id ? { ...p, ...patch } : p)) }
+          return { ...c, hardware: c.hardware.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
         }),
       },
     }
@@ -685,6 +696,7 @@ export const useStore = create<StudioState>((set, get) => ({
   toggleDoors: () => set({ showDoors: !get().showDoors }),
   toggleWireframe: () => set({ wireframe: !get().wireframe }),
   toggleMeasuring: () => set({ measuring: !get().measuring }),
+  toggleAnnotationsHidden: () => set({ annotationsHidden: !get().annotationsHidden }),
 
   updatePanel: (cabinetId, id, patch) => mutate(get, set, (p) => ({
     ...p,
@@ -1301,7 +1313,7 @@ export const useStore = create<StudioState>((set, get) => ({
   liveUpdatePart: (cabinetId, kind, id, patch) => set((s) => {
     if (!s.project) return {}
     const p = patch as Record<string, unknown>
-    const mark = kind === 'panel' && ('position' in p || 'rotation' in p || 'size' in p) ? { customized: true } : {}
+    const mark = 'position' in p || 'rotation' in p || 'size' in p ? { customized: true } : {}
     return {
       project: {
         ...s.project,

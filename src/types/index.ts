@@ -134,6 +134,9 @@ export type HardwareType =
   | 'catScratcher'
   | 'catToy'
   | 'catLadder'
+  | 'wallBasket'
+  | 'towelBar'
+  | 'hookRail'
 
 /** solid=纯色, wood=木纹, glass=玻璃, texture=上传图片纹理, fabric=布纹, leather=皮革, marble=大理石, metal=拉丝金属, rattan=藤编 */
 export type MaterialType =
@@ -176,6 +179,8 @@ export interface Panel {
   shapePoints?: Vec2[]
   /** 异形轮廓每条边的曲线参数（与 shapePoints 等长；缺省直线），用于输出真实弧长/曲线参数 */
   shapeSegs?: ContourSeg[]
+  /** 板件上的通透开孔（与 shapePoints 同坐标系，相对板件中心 mm）；用于笔触圆孔/异形镂空分块 */
+  holes?: Vec2[][]
   extrudeAxis?: 'x' | 'y' | 'z'
   /** 挤出长度（mm）；缺省用板件厚度。弧形立板/斜顶板用方向轴与长度表达 */
   extrudeLength?: number
@@ -241,6 +246,10 @@ export interface Door {
   openings?: DoorOpening[]
   /** 手动改过尺寸/位置：重算时保持 */
   customized?: boolean
+  /** 开启方式：left/right=左右平开；up=上翻；down=下翻；slide=推拉 */
+  openDir?: 'left' | 'right' | 'up' | 'down' | 'slide'
+  /** 玻璃门（透明玻璃门板，不是不透明门板） */
+  glass?: boolean
   trace?: Trace
 }
 
@@ -342,6 +351,8 @@ export interface Hardware {
   extended: number
   /** 关联的参数化五金产品 id；为空时按传统基础五金渲染 */
   productId?: string
+  /** 手动改过位置/尺寸/旋转：重算柜体（含参数化结构）时保持 */
+  customized?: boolean
   /** 饰面覆盖（水槽/台盆/龙头/拉篮等）：颜色、金属度、粗糙度；为空时使用产品/材质默认值 */
   color?: string
   roughness?: number
@@ -417,7 +428,7 @@ export interface CabinetRule {
 /* ===================== 自由画柜（画线成柜） ===================== */
 
 /** 分区功能：auto=自动识别；door=平开门；doubleDoor=对开门；drawer=抽屉；hanging=挂衣区；shelf=层板格；niche=展示格（灯带）；shoe=鞋架；open=开放格 */
-export type SketchModule = 'auto' | 'door' | 'doubleDoor' | 'drawer' | 'hanging' | 'shelf' | 'niche' | 'shoe' | 'open'
+export type SketchModule = 'auto' | 'door' | 'doubleDoor' | 'drawer' | 'pullOut' | 'hanging' | 'shelf' | 'niche' | 'shoe' | 'open'
 
 /**
  * 一笔分区线（世界坐标 mm，X 向右、Y 向上，原点在柜体左下角）：
@@ -430,6 +441,14 @@ export interface SketchLine {
   pos: number
   a: number
   b: number
+  /** 按笔触长度绘制的局部线（不贯穿整格，不切分格子，但会生成对应长度的隔板/层板） */
+  free?: boolean
+}
+
+/** 分区附加选项：柜门开启方式与是否玻璃门 */
+export interface SketchCellOpts {
+  openDir?: 'left' | 'right' | 'up' | 'down' | 'slide'
+  glass?: boolean
 }
 
 /** 自由画柜草图：外框尺寸 + 分区线 + 用户手动指定的分区功能 + 材质与板厚 */
@@ -440,6 +459,8 @@ export interface SketchLayout {
   lines: SketchLine[]
   /** 按分区几何 key 记录用户手动指定的功能（覆盖自动识别） */
   overrides?: Record<string, SketchModule>
+  /** 按分区几何 key 记录柜门开启方式 / 玻璃门 */
+  cellOpts?: Record<string, SketchCellOpts>
   boardThickness?: number
   doorThickness?: number
   doorGap?: number
@@ -460,6 +481,8 @@ export interface Cabinet {
   outline: Vec2[]
   /** 参数化轮廓（节点在 outline，每条边的圆弧/曲线参数在 contour.segs；缺省全部为直线） */
   contour?: ContourData
+  /** 异形轮廓的绘制方向：front=柜体正面、top=俯视占地、side=柜体侧面（缺省 front） */
+  outlineDir?: 'front' | 'top' | 'side'
   /** 重算输出的待人工调整零件提示（只读，由计算引擎生成） */
   manualNotes?: ManualNote[]
   /** 异形参数：arm=臂厚, bevel=切角, bulge=弧度, slope=斜顶落差 等 */
@@ -724,4 +747,4 @@ export type ToolMode = 'select' | 'move' | 'rotate' | 'openclose' | 'add' | 'cut
 /** 点击选择目标：part=选中单个板件/门板/抽屉/五金，whole=选中整个柜体 */
 export type SelectScope = 'part' | 'whole'
 /** 加板工具添加的板件类型：shelf=层板/水平木板，divider=竖板/竖隔板，board=背景板/大立板 */
-export type AddBoardKind = 'shelf' | 'divider' | 'board'
+export type AddBoardKind = 'shelf' | 'divider' | 'board' | 'wall'

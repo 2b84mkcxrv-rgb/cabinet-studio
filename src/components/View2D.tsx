@@ -215,6 +215,7 @@ export function View2D({ view }: Props) {
   const tool = useStore((s) => s.tool)
   const addKind = useStore((s) => s.addKind)
   const showDoors = useStore((s) => s.showDoors)
+  const annotationsHidden = useStore((s) => s.annotationsHidden)
   const selectCabinet = useStore((s) => s.selectCabinet)
   const selectPart = useStore((s) => s.selectPart)
   const updateCabinet = useStore((s) => s.updateCabinet)
@@ -483,7 +484,7 @@ export function View2D({ view }: Props) {
     e.preventDefault()
     const [mmX, mmY] = clientToMm(e.clientX, e.clientY, bounds)
     // 背景板 / 自由拼装区 / 还没有柜体：都按世界坐标放到自由拼装区（没有自由区时自动创建）
-    if (!cab || cab.freeform || addKind === 'board') {
+    if (!cab || cab.freeform || addKind === 'board' || addKind === 'wall') {
       addFreeBoard(addKind, drawingToFreeWorld(mmX, mmY), { keepTool: true })
       return
     }
@@ -716,7 +717,7 @@ export function View2D({ view }: Props) {
             return toSvg(c.position[0] + p[0], c.position[2] + p[2])
           }
           const drawAnnotation = (a: Annotation) => {
-            if (!a.visible) return null
+            if (!a.visible || annotationsHidden) return null
             const { position, anchor } = resolveAnnotation(c, a)
             const [lx, ly] = projectAnnotation(position)
             const lines = wrapAnnotationText(annotationText(a), 12, 4)
@@ -841,7 +842,7 @@ export function View2D({ view }: Props) {
           : tool === 'add'
             ? (view === 'outline'
               ? '加板：请切到正视图 / 侧视图 / 俯视图再点按放置'
-              : addKind === 'board'
+              : addKind === 'board' || addKind === 'wall'
                 ? '加板：点任意位置放置「背景板」（大立板），放好后用「移动」和缩放手柄摆位置、调大小'
                 : `加板：点柜体内部加${addKind === 'shelf' ? '层板' : '竖隔板'}；点空白处或没有柜体时放进「自由拼装区」，可随意拼装`)
             : tool === 'openclose'

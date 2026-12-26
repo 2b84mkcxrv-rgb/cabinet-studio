@@ -365,7 +365,7 @@ export function RenderLayer({ doc, cells, selectedKey }: {
             <g key={c.key} className="rk-cell" data-render-cell={c.key} data-cell-module={c.module} data-render-module={c.module}
               style={{ animationDelay: `${Math.min(i, 16) * 55}ms` }}>
               <g clipPath={`url(#rk-clip-${i})`}>
-                <ModuleScene cell={c} r={r} H={H} />
+                <ModuleScene cell={c} r={r} H={H} opt={doc.cellOpts?.[c.key]} />
               </g>
             </g>
           )
@@ -396,12 +396,12 @@ export function RenderLayer({ doc, cells, selectedKey }: {
   )
 }
 
-function ModuleScene({ cell, r, H }: { cell: SketchCell; r: Box; H: number }) {
+function ModuleScene({ cell, r, H, opt }: { cell: SketchCell; r: Box; H: number; opt?: { openDir?: string; glass?: boolean } }) {
   void H
   switch (cell.module) {
     case 'door':
     case 'doubleDoor':
-      return <DoorsScene cell={cell} r={r} />
+      return <DoorsScene cell={cell} r={r} glass={!!opt?.glass} />
     case 'drawer':
       return <DrawerScene r={r} />
     case 'hanging':
@@ -413,6 +413,8 @@ function ModuleScene({ cell, r, H }: { cell: SketchCell; r: Box; H: number }) {
     case 'shelf':
     case 'open':
       return <ShelfScene cell={cell} r={r} openGlow={cell.module === 'open'} />
+    case 'pullOut':
+      return <PullOutScene r={r} />
     default:
       return <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="url(#rk-back-mid)" />
   }
@@ -430,7 +432,7 @@ function Knob({ cx, cy, r = 11 }: { cx: number; cy: number; r?: number }) {
   )
 }
 
-function DoorsScene({ cell, r }: { cell: SketchCell; r: Box }) {
+function DoorsScene({ cell, r, glass }: { cell: SketchCell; r: Box; glass?: boolean }) {
   const leaves = cell.module === 'doubleDoor' ? 2 : 1
   const gap = Math.max(2.5, r.w * 0.0045)
   const lw = (r.w - gap * (leaves + 1)) / leaves
@@ -444,10 +446,11 @@ function DoorsScene({ cell, r }: { cell: SketchCell; r: Box }) {
         const knobX = leaves === 2 ? (k === 0 ? x + lw - 46 : x + 46) : x + lw - 46
         const knobY = y + lh - 46
         return (
-          <g key={k} data-door-leaf={k}>
+          <g key={k} data-door-leaf={k} data-door-glass={glass ? '1' : '0'}>
             <rect x={x + 5} y={y + 7} width={lw} height={lh} rx={6} fill="#120b06" opacity={0.35} />
-            <rect x={x} y={y} width={lw} height={lh} rx={6} fill="url(#rk-door)" stroke="#c3b096" strokeWidth={1.8} />
-            <rect x={x + 2.5} y={y + 2.5} width={lw - 5} height={lh - 5} rx={4} fill="url(#rk-sheen)" />
+            <rect x={x} y={y} width={lw} height={lh} rx={6} fill={glass ? '#b9d6e0' : 'url(#rk-door)'} stroke={glass ? '#5d6f76' : '#c3b096'} strokeWidth={1.8} />
+            <rect x={x + 2.5} y={y + 2.5} width={lw - 5} height={lh - 5} rx={4} fill={glass ? '#dff0f6' : 'url(#rk-sheen)'} opacity={glass ? 0.45 : 1} />
+            {glass && <rect x={x + lw * 0.14} y={y + lh * 0.1} width={lw * 0.2} height={lh * 0.8} fill="#ffffff" opacity={0.28} transform={`skewX(-10)`} />}
             <rect x={x + 2.5} y={y + 2.5} width={lw - 5} height={lh - 5} rx={4} fill="none" stroke="#ffffff" strokeOpacity={0.6} strokeWidth={1.3} />
             <rect x={x + 4} y={y + lh - 18} width={lw - 8} height={14} fill="url(#rk-foot-shadow)" />
             <Knob cx={knobX} cy={knobY} />
@@ -847,6 +850,60 @@ function GiftBox({ cx, baseY, scale, tone }: { cx: number; baseY: number; scale:
       <rect x={-w / 2 - 6} y={-h} width={w + 12} height={24} rx={6} fill={fills[(tone + 1) % fills.length]} stroke="rgba(50,32,18,0.35)" strokeWidth={1.6} />
       <rect x={-18} y={-h + 34} width={36} height={24} rx={4} fill="#f1eadf" opacity={0.75} />
       <rect x={-w / 2 + 16} y={-h + 40} width={6} height={h - 46} fill="rgba(0,0,0,0.12)" />
+    </g>
+  )
+}
+
+/* ---------------------------- 抽拉置物架（金属网篮） ---------------------------- */
+function PullOutScene({ r }: { r: Box }) {
+  const pad = Math.max(4, r.w * 0.025)
+  const x = r.x + pad
+  const w = Math.max(8, r.w - pad * 2)
+  const h = Math.max(8, r.h - pad * 2)
+  const tiers = 3
+  const gap = h / tiers
+  const frameStroke = '#3b3f45'
+  return (
+    <g data-pullout-rack>
+      <rect x={r.x} y={r.y} width={r.w} height={r.h} fill="#24160d" />
+      {/* 两侧导轨 */}
+      <rect x={x - 2} y={r.y + 4} width={4} height={r.h - 8} fill="#8b9199" />
+      <rect x={x + w - 2} y={r.y + 4} width={4} height={r.h - 8} fill="#8b9199" />
+      <rect x={x - 2} y={r.y + 4} width={1.5} height={r.h - 8} fill="#ffffff" opacity={0.5} />
+      {Array.from({ length: tiers }, (_, i) => {
+        const ty = r.y + pad + gap * i
+        const bh = Math.max(10, gap * 0.52)
+        const by = ty + gap - bh - 6
+        const bx = x + 3
+        const bw = w - 6
+        return (
+          <g key={i} data-pullout-tier={i}>
+            {/* 篮体阴影 */}
+            <rect x={bx + 4} y={by + 5} width={bw} height={bh} rx={4} fill="#0d0805" opacity={0.4} />
+            {/* 金属篮框 */}
+            <rect x={bx} y={by} width={bw} height={bh} rx={4} fill="#2b2f34" fillOpacity={0.28} stroke={frameStroke} strokeWidth={2.4} />
+            <rect x={bx + 3} y={by + 3} width={bw - 6} height={bh - 6} rx={3} fill="none" stroke="#9aa1a9" strokeWidth={1.1} opacity={0.85} />
+            {/* 横向金属丝 */}
+            {Array.from({ length: 4 }, (_, k) => {
+              const ly = by + ((k + 1) * bh) / 5
+              return <line key={k} x1={bx + 3} y1={ly} x2={bx + bw - 3} y2={ly} stroke="#aab1b9" strokeWidth={1.1} opacity={0.75} />
+            })}
+            {/* 竖向金属丝 */}
+            {Array.from({ length: Math.max(3, Math.round(bw / 34)) }, (_, k) => {
+              const lx = bx + ((k + 1) * bw) / (Math.max(3, Math.round(bw / 34)) + 1)
+              return <line key={k} x1={lx} y1={by + 3} x2={lx} y2={by + bh - 3} stroke="#8f969e" strokeWidth={0.9} opacity={0.7} />
+            })}
+            {/* 高光 */}
+            <rect x={bx + 2} y={by + 2} width={bw - 4} height={2} rx={1} fill="#ffffff" opacity={0.32} />
+            {/* 篮内物品 */}
+            {i === 0 && <FoldedStack cx={bx + bw * 0.28} baseY={by + 4} scale={Math.min(1, bh / 110)} seed={3} />}
+            {i === 1 && <BookRow cx={bx + bw * 0.22} baseY={by + 4} scale={Math.min(1, bh / 115)} />}
+            {i === 2 && <Basket cx={bx + bw * 0.5} baseY={by + 4} scale={Math.min(1, bh / 120)} />}
+          </g>
+        )
+      })}
+      {/* 前拉手 */}
+      <rect x={x + w / 2 - 26} y={r.y + r.h - 8} width={52} height={5} rx={2.5} fill="#b9c0c7" stroke={frameStroke} strokeWidth={0.8} />
     </g>
   )
 }

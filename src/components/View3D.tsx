@@ -180,6 +180,9 @@ interface DragState {
   originalRotation: number
   /** 是否真的移动过：没有移动的点击不进入历史、不触发保存 */
   moved: boolean
+  /** 屏幕平面拖拽：拖拽平面 + 按下时的射线交点（让部件跟着笔在上下/左右/前后三轴自由移动） */
+  plane?: THREE.Plane
+  rayStart?: THREE.Vector3 | null
 }
 
 function useDragHandlers() {
@@ -197,28 +200,77 @@ function useDragHandlers() {
 
   useEffect(() => {
     const el = gl.domElement
+    const raycaster = new THREE.Raycaster()
+    const ndc = new THREE.Vector2()
+    const worldOnPlane = (cx: number, cy: number, plane: THREE.Plane): THREE.Vector3 | null => {
+      const rect = el.getBoundingClientRect()
+      if (!rect.width || !rect.height) return null
+      ndc.set(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1)
+      raycaster.setFromCamera(ndc, camera)
+      const out = new THREE.Vector3()
+      return raycaster.ray.intersectPlane(plane, out) ? out : null
+    }
     const onMove = (e: PointerEvent) => {
       const d = drag.current
       if (!d || (tool !== 'move' && tool !== 'rotate')) return
       const dx = e.clientX - d.startX
       const dy = e.clientY - d.startY
+      const s = useStore.getState()
+      if (tool === 'move') {
+        // 笔触跟随：在过部件中心、朝向镜头的平面上求射线交点，部件在 X/Y/Z 三轴同时跟着笔移动
+        if (!d.plane) {
+          const cab = s.project?.cabinets.find((c) => c.id === d.cabinetId)
+          const base = new THREE.Vector3(d.original[0] / 1000, d.original[1] / 1000, d.original[2] / 1000)
+          if (cab && d.target !== 'cabinet') {
+            // 自由拼装区柜体在世界原点；普通柜体把局部坐标转回世界坐标
+            if (!cab.freeform) base.applyAxisAngle(Y_AXIS, cab.rotationY).add(new THREE.Vector3(cab.position[0] / 1000, cab.position[1] / 1000, cab.position[2] / 1000))
+          }
+          const n = camera.getWorldDirection(new THREE.Vector3())
+          d.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, base)
+          d.rayStart = worldOnPlane(d.startX, d.startY, d.plane)
+        }
+        if (!d.moved) {
+          if (Math.abs(dx) + Math.abs(dy) < 2) return
+          d.moved = true
+          beginDrag()
+        }
+        const cur = worldOnPlane(e.clientX, e.clientY, d.plane)
+        if (!cur || !d.rayStart) return
+        let ddx = (cur.x - d.rayStart.x) * 1000
+        let ddy = (cur.y - d.rayStart.y) * 1000
+        let ddz = (cur.z - d.rayStart.z) * 1000
+        // 按住 Shift：只上下移动（锁定高度）；按住 Alt：只前后左右移动（锁定高度）
+        if (e.altKey) ddy = 0
+        if (e.shiftKey) { ddx = 0; ddz = 0 }
+        const step = s.project?.settings.snap ?? 1
+        const cab = s.project?.cabinets.find((c) => c.id === d.cabinetId)
+        // 部件坐标是柜体局部坐标：把世界位移反旋到柜体坐标系
+        if (cab && d.target !== 'cabinet' && !cab.freeform) {
+          const v = new THREE.Vector3(ddx, 0, ddz).applyAxisAngle(Y_AXIS, -cab.rotationY)
+          ddx = v.x; ddz = v.z
+        }
+        const snapV = (v: number) => Math.round(v / step) * step
+        if (d.target === 'cabinet') {
+          const next: [number, number, number] = [snapV(d.original[0] + ddx), d.original[1] + ddy, snapV(d.original[2] + ddz)]
+          liveUpdateCabinet(d.cabinetId, { position: next })
+        } else if (d.target === 'panel') {
+          const next: [number, number, number] = [snapV(d.original[0] + ddx), snapV(d.original[1] + ddy), snapV(d.original[2] + ddz)]
+          liveUpdatePart(d.cabinetId, 'panel', d.partId, { position: next })
+        } else if (d.target === 'hardware') {
+          const next: [number, number, number] = [snapV(d.original[0] + ddx), snapV(d.original[1] + ddy), snapV(d.original[2] + ddz)]
+          liveUpdatePart(d.cabinetId, 'hardware', d.partId, { position: next })
+        } else {
+          // 文字说明自由摆放，不吸附网格
+          liveUpdateAnnotation(d.cabinetId, d.partId, [d.original[0] + ddx, d.original[1] + ddy, d.original[2] + ddz])
+        }
+        return
+      }
       if (!d.moved) {
         if (Math.abs(dx) + Math.abs(dy) < 2) return
         d.moved = true
         beginDrag()
       }
-      // 板件位置单位是 mm：按镜头距离换算「每像素约多少毫米」，拖动 60px 约移动 0.5m 左右
-      const scale = camera.position.length() * 1.2
-      const step = useStore.getState().project?.settings.snap ?? 1
-      if (tool === 'move') {
-        const raw: [number, number, number] = [d.original[0] + dx * scale, d.original[1], d.original[2] - dy * scale]
-        // 板件 / 柜体 / 五金按网格吸附，文字说明自由摆放
-        const next: [number, number, number] = d.target === 'annotation' ? raw : [SNAP(raw[0], step), raw[1], SNAP(raw[2], step)]
-        if (d.target === 'cabinet') liveUpdateCabinet(d.cabinetId, { position: next })
-        else if (d.target === 'panel') liveUpdatePart(d.cabinetId, 'panel', d.partId, { position: next })
-        else if (d.target === 'hardware') liveUpdatePart(d.cabinetId, 'hardware', d.partId, { position: next })
-        else liveUpdateAnnotation(d.cabinetId, d.partId, next)
-      } else if (tool === 'rotate') {
+      if (tool === 'rotate') {
         const next = d.originalRotation + dx * 0.008
         if (d.target === 'cabinet') liveUpdateCabinet(d.cabinetId, { rotationY: next })
         else if (d.target === 'panel') liveUpdatePart(d.cabinetId, 'panel', d.partId, { rotation: [0, next, 0] as [number, number, number] })
@@ -257,8 +309,8 @@ interface PartProps {
 function PanelMesh({ panel, materials, wireframe, selected, onSelect, startDrag, cabinet }: PartProps & { panel: Panel; materials: Material[] }) {
   const geometry = useMemo(() => {
     if (!panel.shapePoints?.length) return null
-    return makeExtrudeGeometry(panel.shapePoints, panel.extrudeLength ?? panel.thickness, panel.extrudeAxis ?? 'z')
-  }, [panel.shapePoints, panel.thickness, panel.extrudeAxis, panel.extrudeLength])
+    return makeExtrudeGeometry(panel.shapePoints, panel.extrudeLength ?? panel.thickness, panel.extrudeAxis ?? 'z', panel.holes)
+  }, [panel.shapePoints, panel.holes, panel.thickness, panel.extrudeAxis, panel.extrudeLength])
   useEffect(() => () => geometry?.dispose(), [geometry])
   const mat = materialProps(findMaterial(materials, panel.materialId), wireframe)
   return (
@@ -267,6 +319,7 @@ function PanelMesh({ panel, materials, wireframe, selected, onSelect, startDrag,
       rotation={panel.rotation}
       visible={panel.visible}
       onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
+      onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().openBoardCut(cabinet.id, panel.id) }}
       onPointerDown={(e) => {
         const tool = useStore.getState().tool
         if (tool !== 'move' && tool !== 'rotate') return
@@ -327,9 +380,28 @@ function DoorMesh({ door, materials, wireframe, selected, onSelect, cabinet }: P
           receiveShadow
         >
           {geometry ? <primitive object={geometry} attach="geometry" /> : <boxGeometry args={[w, h, t]} />}
-          <meshStandardMaterial {...mat} />
+          {door.glass ? (
+            <meshPhysicalMaterial color="#cfe6ef" transparent opacity={0.42} roughness={0.06} metalness={0.15} clearcoat={1} depthWrite={false} />
+          ) : (
+            <meshStandardMaterial {...mat} />
+          )}
+          {door.glass && (
+            <>
+              <mesh position={[0, 0, t / 2 + 0.002]}>
+                <planeGeometry args={[w, h]} />
+                <meshBasicMaterial color="#eaf6fb" transparent opacity={0.12} side={THREE.DoubleSide} />
+              </mesh>
+              <Edges color="#9bb9c4" threshold={15} />
+            </>
+          )}
           {selected && <Edges color="#4da3ff" threshold={15} />}
         </mesh>
+        {door.glass && (
+          <mesh position={[0, 0, 0]}>
+            <boxGeometry args={[w, h, t * 0.9]} />
+            <meshBasicMaterial color="#b9d4de" wireframe transparent opacity={0.35} />
+          </mesh>
+        )}
       </group>
     </group>
   )
@@ -911,7 +983,7 @@ function ResizeGizmo({ cabinet }: { cabinet: Cabinet }) {
       {handles.map((h) => (
         <mesh key={h.key} position={v3(h.pos)} renderOrder={30} frustumCulled={false}
           onPointerDown={(e) => onStart(e, target!, h.axis, h.sign)}>
-          <sphereGeometry args={[target.type === 'cabinet' ? 0.075 : 0.055, 14, 10]} />
+          <sphereGeometry args={[target.type === 'cabinet' ? 0.12 : 0.095, 16, 12]} />
           <meshBasicMaterial color={AXIS_COLORS[h.axis]} depthTest={false} transparent opacity={0.95} toneMapped={false} />
         </mesh>
       ))}
@@ -1092,6 +1164,7 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
   const selectScope = useStore((s) => s.selectScope)
   const selectedCabinetId = useStore((s) => s.selectedCabinetId)
   const tool = useStore((s) => s.tool)
+  const annotationsHidden = useStore((s) => s.annotationsHidden)
   const onSelectPart = (kind: string, id: string) => (e: ThreeEvent<MouseEvent>) => {
     e.stopPropagation()
     if (clickDelta(e) > 6) return
@@ -1103,7 +1176,7 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
         s.addFreeBoard(s.addKind, local, { keepTool: true })
         return
       }
-      if (s.addKind === 'board') {
+      if (s.addKind === 'board' || s.addKind === 'wall') {
         s.addFreeBoard('board', [e.point.x * 1000, e.point.y * 1000, e.point.z * 1000], { keepTool: true })
         return
       }
@@ -1152,7 +1225,7 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
         <HardwareMesh key={h.id} cabinet={cabinet} hardware={h} materials={materials} wireframe={wireframe}
           selected={selection?.id === h.id} onSelect={onSelectPart('hardware', h.id)} startDrag={startDrag} />
       ))}
-      {(cabinet.annotations ?? []).map((a) => (
+      {!annotationsHidden && (cabinet.annotations ?? []).map((a) => (
         <AnnotationLabel key={a.id} cabinet={cabinet} annotation={a}
           selected={selection?.kind === 'annotation' && selection.id === a.id}
           onSelect={(e) => {
@@ -1383,12 +1456,12 @@ export function View3D() {
       return
     }
     // 点中普通柜体的板件表面：按落点加到柜内（层板 / 竖隔板）
-    if (s.addKind !== 'board' && hit && !hit.cabinet.freeform) {
+    if (s.addKind !== 'board' && s.addKind !== 'wall' && hit && !hit.cabinet.freeform) {
       const local = worldToCabinetLocal(hit.cabinet, world)
       if (s.addBoardAt(hit.cabinet.id, s.addKind, { x: local[0], y: local[1] })) return
     }
     // 点在普通柜体占地内的地面：也加到柜内
-    if (s.addKind !== 'board' && !hit) {
+    if (s.addKind !== 'board' && s.addKind !== 'wall' && !hit) {
       const targetCab = cabinetAtWorld(project.cabinets, world)
       if (targetCab) {
         const local = worldToCabinetLocal(targetCab, world)
@@ -1401,7 +1474,7 @@ export function View3D() {
   const selectedPanelName = selectScope === 'part' && selection?.kind === 'panel'
     ? useStore.getState().project?.cabinets.flatMap((c) => c.panels).find((p) => p.id === selection.id)?.name
     : undefined
-  const kindLabel = addKind === 'board' ? '背景板（大立板）' : addKind === 'divider' ? '自由竖板' : '自由层板'
+  const kindLabel = addKind === 'board' ? '背景板（大立板）' : addKind === 'wall' ? '模拟墙（大墙面）' : addKind === 'divider' ? '自由竖板' : '自由层板'
 
   const helpText = tool === 'cut'
     ? (selectedPanelName
@@ -1455,7 +1528,7 @@ export function View3D() {
       {tool === 'add' && (
         <div className="add-overlay" onPointerDown={onAddDown} role="presentation">
           <div className="add-overlay-hint">
-            点任意位置放置{kindLabel} · 点柜体内部自动嵌入柜内{addKind === 'board' ? '' : '（层板 / 竖隔板）'}
+            点任意位置放置{kindLabel} · 点柜体内部自动嵌入柜内{addKind === 'board' || addKind === 'wall' ? '' : '（层板 / 竖隔板）'}
           </div>
         </div>
       )}

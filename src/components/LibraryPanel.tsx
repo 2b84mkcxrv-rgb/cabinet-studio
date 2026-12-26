@@ -228,8 +228,8 @@ export function LibraryPanel() {
         )}
         {tab === 'hardware' && (
           <div className="lib-list">
-            <div className="lib-hint">点击添加五金组件；没有柜体时自动放进「自由拼装区」，也可对成品柜添加。带尺寸/型号的完整参数化型号请到「五金库」选择。</div>
-            {['抽拉组件', '旋转五金', '金属支架', '猫具组件', '其他'].map((group) => (
+            <div className="lib-hint">点击添加五金组件；没有柜体时自动放进「自由拼装区」，也可对成品柜添加。「墙面收纳」含墙上置物篮 / 毛巾杆 / 挂钩排，可贴在工具栏「加板 → 模拟墙」或柜体背板上。带尺寸/型号的完整参数化型号请到「五金库」选择。</div>
+            {['抽拉组件', '旋转五金', '金属支架', '墙面收纳', '猫具组件', '其他'].map((group) => (
               <div key={group} className="lib-group">
                 <div className="lib-group-title">{group}</div>
                 {HARDWARE_CATALOG.filter((h) => h.group === group).map((h) => (

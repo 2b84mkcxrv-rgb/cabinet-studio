@@ -88,6 +88,7 @@ const FREE_BOARD_DEFAULTS: Record<AddBoardKind, { label: string; kind: Panel['ki
   shelf: { label: '自由层板', kind: 'fixedShelf' },
   divider: { label: '自由竖板', kind: 'divider' },
   board: { label: '背景板', kind: 'back' },
+  wall: { label: '模拟墙', kind: 'back' },
 }
 
 /**
@@ -115,6 +116,11 @@ export function createFreeBoard(kind: AddBoardKind, point: Vec3, id: string, opt
   } else {
     size = [600, T, 400]
     position = [sx, surfaceY + T / 2, sz]
+  }
+  if (kind === 'wall') {
+    // 模拟墙：2400 宽 × 2200 高 × 40 厚的竖直墙板（面朝 z，可贴墙放置卫浴置物篮 / 毛巾杆等）
+    size = [2400, 2200, 40]
+    position = [sx, surfaceY + 1100, sz + 20]
   }
   const names = options.existingNames ?? []
   const count = options.name ? 0 : names.filter((n) => n.startsWith(def.label)).length + 1

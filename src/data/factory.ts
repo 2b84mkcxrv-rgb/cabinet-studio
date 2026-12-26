@@ -92,6 +92,9 @@ const HARDWARE_SPECS: Partial<Record<HardwareType, { size: Vec3; pos: (w: number
   shelfBracket: { size: [50, 45, 90], pos: (w, h, d) => [w / 2, h * 0.5, d - 90], material: 'gray' },
   railBracket: { size: [55, 90, 80], pos: (w, h, d) => [w / 2, h * 0.62, d - 180], material: 'gray' },
   wireShelf: { size: [400, 20, 400], pos: (w, h, d) => [w / 2, h * 0.5, d / 2], material: 'gray' },
+  wallBasket: { size: [360, 140, 200], pos: (w, h, d) => [w / 2, h * 0.55, d - 120], material: 'gray' },
+  towelBar: { size: [460, 40, 110], pos: (w, h, d) => [w / 2, h * 0.65, d - 70], material: 'gray' },
+  hookRail: { size: [420, 70, 60], pos: (w, h, d) => [w / 2, h * 0.7, d - 45], material: 'gray' },
   catPost: { size: [90, 600, 90], pos: (w, h, d) => [w / 2, h * 0.4, d / 2], material: 'oak' },
   catPlatform: { size: [420, 26, 420], pos: (w, h, d) => [w / 2, h * 0.5, d / 2], material: 'lightWood' },
   catHouse: { size: [380, 360, 380], pos: (w, h, d) => [w / 2, h * 0.75, d / 2], material: 'lightWood' },
@@ -114,6 +117,7 @@ export function createHardware(type: HardwareType, cabinet: Cabinet): Hardware {
     shelfBracket: '层板托架', railBracket: '挂衣杆支架', wireShelf: '网格层板',
     catPost: '剑麻爬柱', catPlatform: '猫跳台', catHouse: '猫窝 / 城堡屋', catHammock: '猫吊床',
     catBridge: '猫跳桥', catScratcher: '猫抓板', catToy: '逗猫球', catLadder: '猫爬梯',
+    wallBasket: '墙上置物篮', towelBar: '毛巾杆', hookRail: '墙面挂钩排',
   }[type]
   // 自由拼装区：把零件放在世界原点附近（约 0.9m 宽 × 1.4m 高的参考范围居中），而不再按 3m 工作台尺寸靠边摆
   const rawPos = cabinet.freeform ? spec.pos(900, 1400, 500) : spec.pos(cabinet.width, cabinet.height, cabinet.depth)

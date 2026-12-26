@@ -153,6 +153,13 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
                 <button className="btn outline small full" data-reedit-sketch onClick={() => openSketch(cabinet.id)}><PenLine size={13} /> 重新进入画柜编辑（改线 / 换功能）</button>
               </div>
               <div className="button-row">
+                <button className="btn ghost small full" data-add-metal-frame disabled={cabinet.structure?.type === 'metalFrame'}
+                  onClick={() => updateCabinet(cabinet.id, { structure: { type: 'metalFrame', params: { mount: 'both', uprights: 4, levels: 4, postSize: 35, shelfDepth: Math.max(200, Math.min(450, cabinet.depth - 60)), hanger: 1 } } })}
+                  title="给画柜生成的柜体加一套金属支架框架（立柱 + 层板 + 挂衣杆）；生成后每个部件都可用移动工具拖动/改尺寸，上下左右前后都能调">
+                  {cabinet.structure?.type === 'metalFrame' ? '已加金属框架（选中部件后可移动 / 改尺寸）' : '加金属结构（框架立柱 + 层板 + 挂衣杆）'}
+                </button>
+              </div>
+              <div className="button-row">
                 <button className="btn ghost small full" data-open-sketch-new onClick={() => openSketch(null)}><PenLine size={13} /> 另画一个新柜子</button>
               </div>
             </Section>
@@ -568,6 +575,7 @@ function PanelProps({ cabinet, panel, update, remove }: {
       </div>
       {panel.trace && <div className="trace-box"><Ruler size={13} /><span>{panel.trace.expression}</span><small>规则：{panel.trace.ruleId}</small></div>}
       <div className="prop-actions">
+        <button className="btn outline small full" data-open-board-cut onClick={() => useStore.getState().openBoardCut(cabinet.id, panel.id)}><Ruler size={13} /> 笔触编辑板件（画圆开孔 / 画线切分块）</button>
         <button className="btn outline small full" onClick={() => useStore.getState().addAnnotation(cabinet.id, { target: { kind: 'panel', id: panel.id } })}><MessageSquarePlus size={13} /> 为此板件添加文字说明</button>
         <button className="btn danger small full" onClick={() => remove(cabinet.id, panel.id)}>删除该板件</button>
       </div>
@@ -615,6 +623,26 @@ function DoorProps({ cabinet, door, update, toggle }: {
       <label className="field"><span>开门方式</span><select value={door.type} onChange={(e) => update(cabinet.id, door.id, { type: e.target.value as Door['type'] })}>
         {DOOR_TYPES.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
       </select></label>
+      <div className="field-grid">
+        <label className="field"><span>开启方向</span><select data-door-open-dir value={door.openDir ?? 'auto'} onChange={(e) => {
+          const v = e.target.value
+          const patch: Partial<Door> = v === 'auto' ? { openDir: undefined } : { openDir: v as NonNullable<Door['openDir']> }
+          if (v === 'up') { patch.type = 'liftUp'; patch.openAngle = 85; patch.hingeCount = 0 }
+          else if (v === 'down') { patch.type = 'flipDown'; patch.openAngle = -85; patch.hingeCount = 0 }
+          else if (v === 'slide') { patch.type = 'sliding'; patch.openAngle = 0; patch.hingeCount = 0 }
+          else if (v === 'left') { patch.type = door.type === 'double' ? 'double' : 'leftHinge'; patch.hingeSide = 'left' }
+          else if (v === 'right') { patch.type = door.type === 'double' ? 'double' : 'rightHinge'; patch.hingeSide = 'right' }
+          update(cabinet.id, door.id, patch)
+        }}>
+          <option value="auto">默认</option>
+          <option value="left">左翻（左开）</option>
+          <option value="right">右翻（右开）</option>
+          <option value="up">上翻</option>
+          <option value="down">下翻</option>
+          <option value="slide">推拉</option>
+        </select></label>
+        <label className="checkbox-inline" data-door-glass-toggle><input type="checkbox" checked={!!door.glass} onChange={(e) => update(cabinet.id, door.id, { glass: e.target.checked })} /> 透明玻璃门</label>
+      </div>
       <div className="field-grid">
         <NumberField label="宽" value={door.size[0]} min={1} onChange={(v) => update(cabinet.id, door.id, { size: [v, door.size[1], door.size[2]] })} />
         <NumberField label="高" value={door.size[1]} min={1} onChange={(v) => update(cabinet.id, door.id, { size: [door.size[0], v, door.size[2]] })} />

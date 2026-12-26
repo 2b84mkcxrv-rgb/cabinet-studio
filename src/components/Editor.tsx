@@ -13,6 +13,7 @@ import { DeleteDialog } from './DeleteDialog'
 import { ProductionCenter } from './ProductionCenter'
 import { OutlineEditor } from './OutlineEditor'
 import { SketchStudio } from './SketchStudio'
+import { BoardCutEditor } from './BoardCutEditor'
 
 const VIEWS: Array<{ id: ViewMode; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: '3d', name: '3D 视图', icon: Box },
@@ -36,6 +37,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
   const [aiOpen, setAIOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [prodOpen, setProdOpen] = useState(false)
+  const boardCut = useStore((s) => s.boardCut)
   const outlineOpen = useStore((s) => s.outlineOpen)
   const setOutlineOpen = useStore((s) => s.setOutlineOpen)
   const sketchOpen = useStore((s) => s.sketchOpen)
@@ -127,6 +129,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
       {prodOpen && <ProductionCenter onClose={() => setProdOpen(false)} />}
       {outlineOpen && <OutlineEditor onClose={() => setOutlineOpen(false)} />}
       {sketchOpen && <SketchStudio onClose={() => useStore.getState().closeSketch()} />}
+      {boardCut && <BoardCutEditor />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   )

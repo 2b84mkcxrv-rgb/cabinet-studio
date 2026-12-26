@@ -15,6 +15,7 @@ import {
   arcBand, arcGeom, contourMetrics, ensureContourCCW, flattenContour, flattenWithSegs, offsetPolygon,
 } from './contour'
 import { generateStructure } from './structures'
+import { buildFrontProfile, buildSideProfile } from './outline3d'
 import { hingeCountFor } from './features'
 
 export const RULES: CabinetRule[] = [
@@ -164,13 +165,18 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
   }
   // 自由画柜生成的柜体：板件/门板/抽屉/五金全部由草图引擎产出，重算时原样保留（布局改动请回到「自由画柜」编辑）
   if (cabinet.sketch) {
+    // 草图柜体也可以再叠加参数化结构（金属框架 / 猫爬架等）：只把结构五金追加进来，不动草图画出的板件与门板
+    const structHw = cabinet.structure && cabinet.structure.type !== 'none' ? generateStructure(cabinet) : []
+    const existingHw = new Set(cabinet.hardware.map((h) => h.id))
+    const removedSet = new Set(cabinet.removedIds ?? [])
+    const extra = structHw.filter((h) => !existingHw.has(h.id) && !removedSet.has(h.id))
     return {
       ...cabinet,
       outline: cabinet.outline?.length ? cabinet.outline : shapeOutline('oneLine', cabinet.width, cabinet.depth),
       panels: cabinet.panels,
       doors: cabinet.doors,
       drawers: cabinet.drawers,
-      hardware: cabinet.hardware,
+      hardware: [...cabinet.hardware, ...extra],
       annotations: cabinet.annotations ?? [],
       removedIds: cabinet.removedIds ?? [],
     }
@@ -241,15 +247,18 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
     if (!old) return h
     // 参数化结构生成的五金随柜体尺寸重算；用户手动添加的五金保留自由拖动的位置
     const generated = h.id.includes('-gen-')
+    // 用户手写笔拖动过（customized）的部件：即使属于参数化结构，也保留手动位置/尺寸/旋转
+    const keepManual = !!old.customized
     return {
       ...h,
       materialId: old.materialId ?? h.materialId,
       visible: old.visible,
       spin: old.spin,
       extended: old.extended,
-      position: generated ? h.position : old.position,
-      size: generated ? h.size : old.size,
-      rotation: generated ? h.rotation : old.rotation,
+      position: generated && !keepManual ? h.position : old.position,
+      size: generated && !keepManual ? h.size : old.size,
+      rotation: generated && !keepManual ? h.rotation : old.rotation,
+      customized: old.customized,
     }
   }
 
@@ -270,8 +279,9 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
   const outlineSegs: ContourSeg[] = ccwContour.segs
   const hasCurve = outlineSegs.some((s) => s.type === 'arc' || s.type === 'curve')
   const outlineFlat = flattenContour(outline, outlineSegs, 16)
-  const isRect = cabinet.shape === 'oneLine' || cabinet.shape === 'slopedTop' ||
-    (!hasCurve && outline.length === 4 && isAxisAlignedRect(outlineFlat))
+  const dirProfile = cabinet.shape === 'custom' && (cabinet.outlineDir === 'front' || cabinet.outlineDir === 'side')
+  const isRect = !dirProfile && (cabinet.shape === 'oneLine' || cabinet.shape === 'slopedTop' ||
+    (!hasCurve && outline.length === 4 && isAxisAlignedRect(outlineFlat)))
 
   if (isRect) {
     const slope = numParam(cabinet.shapeParams, 'slope', Math.min(H * 0.25, 400))
@@ -507,8 +517,16 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
         }
       }
     }
+  } else if (cabinet.shape === 'custom' && (cabinet.outlineDir === 'front' || cabinet.outlineDir === 'side')) {
+    // 正面 / 侧面轮廓方向：轮廓是立面外形而不是俯视占地，按真实方向挤出生成三维板件
+    const dirRes = cabinet.outlineDir === 'front'
+      ? buildFrontProfile(cabinet, outlineFlat, W, H, D, T, BT, DT, GAP)
+      : buildSideProfile(cabinet, outlineFlat, W, H, D, T, BT, DT, GAP)
+    panels.push(...dirRes.panels)
+    doors.push(...dirRes.doors)
+    dirRes.notes.forEach((n) => addNote(n.id, n.name, n.reason))
   } else {
-    // 异形轮廓：沿参数化轮廓边生成真实立板（直线边=斜立板，弧形边=弧形立板）；顶底板/层板使用多边形挤出
+    // 异形轮廓（俯视 / 转角 L U 型平面）：沿参数化轮廓边生成真实立板（直线边=斜立板，弧形边=弧形立板）；顶底板/层板使用多边形挤出
     const paramPts = outline
     const paramSegs = outlineSegs
     const flatData = flattenWithSegs(paramPts, paramSegs, 16)
@@ -765,6 +783,7 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
       visible: old.visible,
       spin: old.spin,
       extended: old.extended,
+      ...(old.customized ? { position: old.position, size: old.size, rotation: old.rotation, customized: true } : {}),
     }
   })
 

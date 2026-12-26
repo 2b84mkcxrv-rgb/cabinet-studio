@@ -19,6 +19,7 @@ export const SKETCH_MODULE_LABELS: Record<SketchModule, string> = {
   door: '平开门',
   doubleDoor: '对开门',
   drawer: '抽屉',
+  pullOut: '抽拉置物架',
   hanging: '挂衣区',
   shelf: '层板格',
   niche: '展示格',
@@ -26,7 +27,7 @@ export const SKETCH_MODULE_LABELS: Record<SketchModule, string> = {
   open: '开放格',
 }
 
-export const SKETCH_MODULE_OPTIONS: SketchModule[] = ['auto', 'door', 'doubleDoor', 'drawer', 'hanging', 'niche', 'shelf', 'open', 'shoe']
+export const SKETCH_MODULE_OPTIONS: SketchModule[] = ['auto', 'door', 'doubleDoor', 'drawer', 'pullOut', 'hanging', 'niche', 'shelf', 'open', 'shoe']
 
 export interface SketchRect { x0: number; y0: number; x1: number; y1: number; w: number; h: number }
 export interface SketchCellRect extends SketchRect { key: string }
@@ -150,7 +151,7 @@ export function tryStroke(
   height: number,
   lines: SketchLine[],
   stroke: StrokePoint,
-  opts: { step?: number; minCell?: number; id?: string } = {},
+  opts: { step?: number; minCell?: number; id?: string; freeLength?: boolean } = {},
 ): StrokeResult {
   const dx = stroke.x1 - stroke.x0
   const dy = stroke.y1 - stroke.y0
@@ -174,6 +175,13 @@ export function tryStroke(
     let pos = snapCoord(raw, cands, step)
     pos = clamp(pos, cell.y0 + minCell, cell.y1 - minCell)
     if (Math.abs(pos - cell.y0) < EPS || Math.abs(pos - cell.y1) < EPS) return { ok: false, reason: '这条线和格子边缘重合了，换个位置画' }
+    if (opts.freeLength) {
+      const free = freeSpanH(cell, stroke, step, lines)
+      if (free) {
+        const line: SketchLine = { id: opts.id ?? newSketchLineId(), dir: 'h', pos, a: free[0], b: free[1], free: true }
+        return { ok: true, line, target: cell, parts: [cell.y1 - pos, pos - cell.y0] }
+      }
+    }
     const line: SketchLine = { id: opts.id ?? newSketchLineId(), dir: 'h', pos, a: cell.x0, b: cell.x1 }
     return { ok: true, line, target: cell, parts: [cell.y1 - pos, pos - cell.y0] }
   }
@@ -185,8 +193,46 @@ export function tryStroke(
   let pos = snapCoord(raw, cands, step)
   pos = clamp(pos, cell.x0 + minCell, cell.x1 - minCell)
   if (Math.abs(pos - cell.x0) < EPS || Math.abs(pos - cell.x1) < EPS) return { ok: false, reason: '这条线和格子边缘重合了，换个位置画' }
+  if (opts.freeLength) {
+    const free = freeSpanV(cell, stroke, step, lines)
+    if (free) {
+      const line: SketchLine = { id: opts.id ?? newSketchLineId(), dir: 'v', pos, a: free[0], b: free[1], free: true }
+      return { ok: true, line, target: cell, parts: [pos - cell.x0, cell.x1 - pos] }
+    }
+  }
   const line: SketchLine = { id: opts.id ?? newSketchLineId(), dir: 'v', pos, a: cell.y0, b: cell.y1 }
   return { ok: true, line, target: cell, parts: [pos - cell.x0, cell.x1 - pos] }
+}
+
+/** 笔触长度模式：横线 x 区间按笔触起止点吸附，返回 [a,b]；几乎贯穿整格时返回 null 交给整格线处理 */
+function freeSpanH(cell: SketchCellRect, stroke: StrokePoint, step: number, lines: SketchLine[]): [number, number] | null {
+  let a = Math.min(stroke.x0, stroke.x1)
+  let b = Math.max(stroke.x0, stroke.x1)
+  if (b - a < 60) return null
+  const cands = [cell.x0, cell.x1]
+  for (const l of lines) if (l.dir === 'v') cands.push(l.pos)
+  a = clamp(snapCoord(a, cands, step), cell.x0, cell.x1)
+  b = clamp(snapCoord(b, cands, step), cell.x0, cell.x1)
+  if (b - a < 60) return null
+  if (a - cell.x0 <= Math.min(step, 20)) a = cell.x0
+  if (cell.x1 - b <= Math.min(step, 20)) b = cell.x1
+  if (a <= cell.x0 + 1 && b >= cell.x1 - 1) return null
+  return [a, b]
+}
+
+function freeSpanV(cell: SketchCellRect, stroke: StrokePoint, step: number, lines: SketchLine[]): [number, number] | null {
+  let a = Math.min(stroke.y0, stroke.y1)
+  let b = Math.max(stroke.y0, stroke.y1)
+  if (b - a < 60) return null
+  const cands = [cell.y0, cell.y1]
+  for (const l of lines) if (l.dir === 'h') cands.push(l.pos)
+  a = clamp(snapCoord(a, cands, step), cell.y0, cell.y1)
+  b = clamp(snapCoord(b, cands, step), cell.y0, cell.y1)
+  if (b - a < 60) return null
+  if (a - cell.y0 <= Math.min(step, 20)) a = cell.y0
+  if (cell.y1 - b <= Math.min(step, 20)) b = cell.y1
+  if (a <= cell.y0 + 1 && b >= cell.y1 - 1) return null
+  return [a, b]
 }
 
 /** 去掉不再有效的线（例如删线/改外框尺寸后，后面的线已无法完整贯穿任何格子） */
@@ -195,6 +241,13 @@ export function pruneLines(width: number, height: number, lines: SketchLine[]): 
   const kept: SketchLine[] = []
   for (const l of lines) {
     if (l.pos <= 0 || l.pos >= (l.dir === 'h' ? height : width)) continue
+    if (l.free) {
+      const lim = l.dir === 'h' ? width : height
+      const a = clamp(l.a, 0, lim)
+      const b = clamp(l.b, 0, lim)
+      if (b - a >= 40) kept.push({ ...l, a, b })
+      continue
+    }
     const res = applyLine(cells, l)
     if (res.split > 0) { kept.push(l); cells = res.cells }
   }
@@ -271,7 +324,15 @@ export function sketchView(layout: Pick<SketchLayout, 'width' | 'height' | 'line
   })
 }
 
-/** 清理已经不存在的分区上的用户指定（供删线 / 改尺寸后调用） */
+/** 清理已经不存在的分区附加选项（开启方式 / 玻璃门） */
+export function pruneCellOpts(opts: SketchLayout['cellOpts'], width: number, height: number, lines: SketchLine[]): NonNullable<SketchLayout['cellOpts']> {
+  if (!opts) return {}
+  const keys = new Set(sketchCells(width, height, lines).map((c) => c.key))
+  const out: NonNullable<SketchLayout['cellOpts']> = {}
+  for (const [k, v] of Object.entries(opts)) if (keys.has(k)) out[k] = { ...v }
+  return out
+}
+
 export function pruneOverrides(overrides: Record<string, SketchModule> | undefined, width: number, height: number, lines: SketchLine[]): Record<string, SketchModule> {
   if (!overrides) return {}
   const keys = new Set(sketchCells(width, height, lines).map((c) => c.key))
@@ -289,6 +350,7 @@ export function createSketchLayout(partial: Partial<SketchLayout> = {}): SketchL
     depth: partial.depth ?? SKETCH_DEFAULT.depth,
     lines: partial.lines ? partial.lines.map((l) => ({ ...l })) : [],
     overrides: partial.overrides ? { ...partial.overrides } : {},
+    cellOpts: partial.cellOpts ? { ...partial.cellOpts } : {},
     boardThickness: partial.boardThickness ?? 18,
     doorThickness: partial.doorThickness ?? 18,
     doorGap: partial.doorGap ?? 3,
@@ -302,6 +364,7 @@ export function cloneSketchLayout(layout: SketchLayout): SketchLayout {
     ...createSketchLayout(layout),
     lines: layout.lines.map((l) => ({ ...l })),
     overrides: { ...(layout.overrides ?? {}) },
+    cellOpts: { ...(layout.cellOpts ?? {}) },
   }
 }
 
@@ -419,14 +482,25 @@ export function buildSketchCabinet(layout: SketchLayout, opts: SketchBuildOption
     const faceZ = D + DT / 2 + GAP
 
     if (c.module === 'door' || c.module === 'doubleDoor') {
-      const leaves = c.module === 'doubleDoor' ? 2 : 1
+      const opt = layout.cellOpts?.[c.key]
+      const dir = opt?.openDir
+      // 上翻 / 下翻 / 推拉统一按单扇整门生成
+      const flip = dir === 'up' || dir === 'down' || dir === 'slide'
+      const leaves = c.module === 'doubleDoor' && !flip ? 2 : 1
       const eachW = Math.max(40, (innerW - GAP * (leaves + 1)) / leaves)
       const doorH = Math.max(40, innerH - GAP * 2)
       for (let i = 0; i < leaves; i++) {
         const x = ix0 + GAP + eachW / 2 + i * (eachW + GAP)
+        let type: Door['type'] = leaves === 2 ? 'double' : 'leftHinge'
+        if (dir === 'up') type = 'liftUp'
+        else if (dir === 'down') type = 'flipDown'
+        else if (dir === 'slide') type = 'sliding'
+        else if (dir === 'left') type = leaves === 2 ? 'double' : 'leftHinge'
+        else if (dir === 'right') type = leaves === 2 ? 'double' : 'rightHinge'
+        const openAngle = dir === 'up' ? 85 : dir === 'down' ? -85 : dir === 'slide' ? 0 : (type === 'rightHinge' ? 95 : -95)
         doors.push({
           id: `${prefix}-door-${doorIdx}`,
-          type: leaves === 2 ? 'double' : 'leftHinge',
+          type,
           name: `门板 ${doorIdx + 1}`,
           size: [eachW, doorH, DT],
           position: [x, cy, faceZ],
@@ -436,10 +510,12 @@ export function buildSketchCabinet(layout: SketchLayout, opts: SketchBuildOption
           materialId: doorMat,
           visible: true,
           isOpen: false,
-          openAngle: -95,
-          hingeSide: leaves === 2 ? (i === 0 ? 'left' : 'right') : 'left',
+          openAngle,
+          hingeSide: leaves === 2 ? (i === 0 ? 'left' : 'right') : (dir === 'right' || type === 'rightHinge' ? 'right' : 'left'),
           cover: 'full',
-          hingeCount: Math.max(2, Math.ceil(doorH / 700)),
+          hingeCount: dir === 'slide' ? 0 : Math.max(2, Math.ceil(doorH / 700)),
+          ...(dir ? { openDir: dir } : {}),
+          ...(opt?.glass ? { glass: true } : {}),
         })
         doorIdx += 1
       }
@@ -469,6 +545,17 @@ export function buildSketchCabinet(layout: SketchLayout, opts: SketchBuildOption
       panels.push(mkPanel(`${dId}-right`, 'drawerSide', `抽屉侧板 ${nameIdx} 右`, [T, frontH, depth], [ix1 - GAP - T / 2, cy, (BT + D) / 2], T, carcass, { groupId: dId }))
       panels.push(mkPanel(`${dId}-bottom`, 'drawerBottom', `抽屉底板 ${nameIdx}`, [Math.max(20, frontW - 2 * T), T, depth], [cx, iy0 + GAP + T / 2, (BT + D) / 2], T, carcass, { groupId: dId }))
       drawerIdx += 1
+      continue
+    }
+
+    if (c.module === 'pullOut') {
+      // 抽拉置物架：多层网篮结构（滑轨拉出）
+      const layers = Math.max(1, Math.min(4, Math.floor(innerH / 260)))
+      const shelfH = Math.min(80, Math.max(24, (innerH - 40) / layers - 30))
+      for (let i = 0; i < layers; i++) {
+        const y = iy0 + 30 + shelfH / 2 + (i * (innerH - 40 - shelfH)) / Math.max(1, layers - 1 || 1)
+        addHw('pullOutShelf', `抽拉置物架 ${i + 1}`, [Math.max(80, innerW - 40), shelfH, Math.max(100, D - BT - 30)], [cx, Number.isFinite(y) ? y : cy, (BT + D) / 2])
+      }
       continue
     }
 

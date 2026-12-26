@@ -1,7 +1,7 @@
 import {
   ArrowLeft, Save, Undo2, Redo2, Copy, Trash2, Move3d, Rotate3d, Ruler,
   Download, Box, Home, Eye, EyeOff, Grid3x3, MessageSquarePlus,
-  MousePointer2, DoorOpen, Scissors, LayoutGrid, Factory, Pentagon, PenLine,
+  MousePointer2, DoorOpen, Scissors, LayoutGrid, Factory, Pentagon, PenLine, Type,
 } from 'lucide-react'
 import { deleteCurrentTarget, useStore } from '../store/useStore'
 
@@ -12,8 +12,9 @@ export function Toolbar({ onExport, onHome, onProduction, onOutline, onSketch }:
   const addKind = useStore((s) => s.addKind)
   const showDoors = useStore((s) => s.showDoors)
   const measuring = useStore((s) => s.measuring)
+  const annotationsHidden = useStore((s) => s.annotationsHidden)
   const selectedCabinetId = useStore((s) => s.selectedCabinetId)
-  const { newProject, saveNow, undo, redo, duplicateCabinet, setTool, setAddKind, toggleDoors, toggleMeasuring, renameProject, addAnnotation } = useStore()
+  const { newProject, saveNow, undo, redo, duplicateCabinet, setTool, setAddKind, toggleDoors, toggleMeasuring, toggleAnnotationsHidden, renameProject, addAnnotation } = useStore()
 
   const onAddNote = () => {
     const s = useStore.getState()
@@ -54,10 +55,12 @@ export function Toolbar({ onExport, onHome, onProduction, onOutline, onSketch }:
             <button type="button" data-add-kind="shelf" className={addKind === 'shelf' ? 'active' : ''} onClick={() => setAddKind('shelf')}>层板</button>
             <button type="button" data-add-kind="divider" className={addKind === 'divider' ? 'active' : ''} onClick={() => setAddKind('divider')}>隔板</button>
             <button type="button" data-add-kind="board" className={addKind === 'board' ? 'active' : ''} onClick={() => setAddKind('board')}>背景板</button>
+            <button type="button" data-add-kind="wall" className={addKind === 'wall' ? 'active' : ''} onClick={() => setAddKind('wall')} title="模拟墙：一块竖直大墙板，可把置物篮 / 毛巾杆 / 挂钩 / 架子贴在墙面上">模拟墙</button>
           </div>
         )}
         <button className={`tool-btn ${tool === 'cut' ? 'active' : ''}`} onClick={() => setTool(tool === 'cut' ? 'select' : 'cut')} title="切割：在柜体上划直线（自动水平/垂直），把板件一分为二"><Scissors size={16} /> 切割</button>
         <button className="tool-btn" onClick={onAddNote} title="添加文字说明"><MessageSquarePlus size={16} /> 标注</button>
+        <button className={`tool-btn ${annotationsHidden ? 'active' : ''}`} data-toggle-annotations onClick={toggleAnnotationsHidden} title={annotationsHidden ? '显示全部文字说明' : '一键隐藏全部文字说明'}><Type size={16} /> <span className="tool-label">{annotationsHidden ? '显示文字' : '隐藏文字'}</span></button>
         <button className={`icon-btn ${measuring ? 'active' : ''}`} onClick={toggleMeasuring} title="测量"><Ruler size={17} /></button>
         <button className={`icon-btn ${showDoors ? 'active' : ''}`} onClick={toggleDoors} title={showDoors ? '隐藏门板' : '显示门板'}>{showDoors ? <Eye size={17} /> : <EyeOff size={17} />}</button>
       </div>

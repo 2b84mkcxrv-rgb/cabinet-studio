@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   PenLine, Eraser, Hand, Undo2, Redo2, Sparkles, Trash2, Maximize, Tags, Check, X, Plus, Minus, PenTool, Ruler,
 } from 'lucide-react'
-import type { SketchLayout, SketchLine, SketchModule, Vec3 } from '../types'
+import type { SketchCellOpts, SketchLayout, SketchLine, SketchModule, Vec3 } from '../types'
 import {
   SKETCH_MODULE_LABELS, SKETCH_MODULE_OPTIONS, buildSketchCabinet, cloneSketchLayout, createSketchLayout, exampleSketchLayout,
-  findCellAt, lineAt, pruneLines, pruneOverrides, removeLine, sketchView, tryStroke,
+  findCellAt, lineAt, pruneCellOpts, pruneLines, pruneOverrides, removeLine, sketchView, tryStroke,
+  SKETCH_MIN_CELL,
 } from '../engine/sketch'
 import type { StrokeResult } from '../engine/sketch'
 import { uid } from '../data/factory'
@@ -20,7 +21,8 @@ interface View { x: number; y: number; w: number; h: number }
 
 interface DrawDrag { mode: 'draw'; id: number; sx: number; sy: number; x0: number; y0: number; x1: number; y1: number; moved: boolean }
 interface PanDrag { mode: 'pan'; id: number; sx: number; sy: number; startUser: [number, number]; startView: View; moved: boolean }
-type Drag = DrawDrag | PanDrag
+interface LineDrag { mode: 'line'; id: number; sx: number; sy: number; lineId: string; startUser: [number, number]; startDoc: SketchLayout; moved: boolean }
+type Drag = DrawDrag | PanDrag | LineDrag
 
 const clampN = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const fitViewOf = (w: number, h: number): View => ({ x: 0, y: 0, w: w + SKETCH_MARGIN * 2, h: h + SKETCH_MARGIN * 2 })
@@ -46,12 +48,13 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
     return !!s.project?.cabinets.some((c) => c.id === s.sketchCabinetId && c.sketch)
   }, [])
 
-  const [doc, setDoc] = useState<SketchLayout>(() => ({ ...initial, overrides: { ...(initial.overrides ?? {}) } }))
+  const [doc, setDoc] = useState<SketchLayout>(() => ({ ...initial, overrides: { ...(initial.overrides ?? {}) }, cellOpts: { ...(initial.cellOpts ?? {}) } }))
   const [past, setPast] = useState<SketchLayout[]>([])
   const [future, setFuture] = useState<SketchLayout[]>([])
   const [stage, setStage] = useState<Stage>('sketch')
   const [tool, setTool] = useState<Tool>('pen')
   const [snapStep, setSnapStep] = useState(10)
+  const [spanMode, setSpanMode] = useState<'full' | 'stroke'>('full')
   const [showHints, setShowHints] = useState(true)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [preview, setPreview] = useState<StrokeResult | null>(null)
@@ -81,7 +84,7 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
   const push = useCallback((next: SketchLayout) => {
     setPast((p) => [...p.slice(-39), cloneSketchLayout(doc)])
     setFuture([])
-    setDoc({ ...next, overrides: { ...(next.overrides ?? {}) } })
+    setDoc({ ...next, overrides: { ...(next.overrides ?? {}) }, cellOpts: { ...(next.cellOpts ?? {}) } })
     setPreview(null)
   }, [doc])
 
@@ -173,10 +176,21 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       if (!hit) { flash('点一下想擦掉的白色墙线（分隔线）即可删除'); return }
       const res = removeLine(W, H, doc.lines, hit.id)
       const nextOverrides = pruneOverrides(doc.overrides, W, H, res.lines)
-      push({ ...doc, lines: res.lines, overrides: nextOverrides })
+      const nextOpts = pruneCellOpts(doc.cellOpts, W, H, res.lines)
+      push({ ...doc, lines: res.lines, overrides: nextOverrides, cellOpts: nextOpts })
       setSelectedKey(null)
       flash('已擦除这条分隔线，相邻分区自动合并（可撤销）')
       return
+    }
+    if (tool === 'pen') {
+      // 笔尖落在已有白色分隔线上：抓住这条线拖动，即可用手写笔直接调节相邻分区的大小
+      const hit = lineAt(W, H, doc.lines, wx, wy, 30)
+      if (hit) {
+        dragRef.current = { mode: 'line', id: e.pointerId, sx: e.clientX, sy: e.clientY, lineId: hit.id, startUser: userPoint(e.clientX, e.clientY), startDoc: cloneSketchLayout(doc), moved: false }
+        setPreview(null)
+        svg.setPointerCapture?.(e.pointerId)
+        return
+      }
     }
     dragRef.current = { mode: 'draw', id: e.pointerId, sx: e.clientX, sy: e.clientY, x0: wx, y0: wy, x1: wx, y1: wy, moved: false }
     setPreview(null)
@@ -193,12 +207,34 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       setView({ ...d.startView, x: d.startView.x - (ux - d.startUser[0]), y: d.startView.y - (uy - d.startUser[1]) })
       return
     }
+    if (d.mode === 'line') {
+      if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 4) d.moved = true
+      if (!d.moved) return
+      const [ux, uy] = userPoint(e.clientX, e.clientY)
+      const line = d.startDoc.lines.find((l) => l.id === d.lineId)
+      if (!line) return
+      const delta = line.dir === 'h' ? -(uy - d.startUser[1]) : (ux - d.startUser[0])
+      let lo = line.dir === 'h' ? SKETCH_MIN_CELL : SKETCH_MIN_CELL
+      let hi = (line.dir === 'h' ? H : W) - SKETCH_MIN_CELL
+      for (const other of d.startDoc.lines) {
+        if (other.id === line.id || other.dir !== line.dir) continue
+        const overlap = line.dir === 'h' ? (Math.min(other.a, other.b) < line.b && Math.max(other.a, other.b) > line.a) : (Math.min(other.a, other.b) < line.b && Math.max(other.a, other.b) > line.a)
+        if (!overlap) continue
+        if (other.pos < line.pos) lo = Math.max(lo, other.pos + SKETCH_MIN_CELL)
+        else hi = Math.min(hi, other.pos - SKETCH_MIN_CELL)
+      }
+      const raw = Math.min(hi, Math.max(lo, line.pos + delta))
+      const pos = Math.round(raw / snapStep) * snapStep
+      const nextLines = d.startDoc.lines.map((l) => (l.id === line.id ? { ...l, pos: Math.min(hi, Math.max(lo, pos)) } : l))
+      setDoc({ ...d.startDoc, lines: nextLines, overrides: pruneOverrides(d.startDoc.overrides, W, H, nextLines), cellOpts: pruneCellOpts(d.startDoc.cellOpts, W, H, nextLines) })
+      return
+    }
     const [wx, wy] = worldPoint(e.clientX, e.clientY)
     d.x1 = wx
     d.y1 = wy
     if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6) d.moved = true
     if (!d.moved) return
-    const res = tryStroke(W, H, doc.lines, { x0: d.x0, y0: d.y0, x1: wx, y1: wy }, { step: snapStep })
+    const res = tryStroke(W, H, doc.lines, { x0: d.x0, y0: d.y0, x1: wx, y1: wy }, { step: snapStep, freeLength: spanMode === 'stroke' })
     setPreview(res)
   }
 
@@ -206,6 +242,14 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
     const d = dragRef.current
     dragRef.current = null
     if (!d || d.id !== e.pointerId) return
+    if (d.mode === 'line') {
+      if (d.moved) {
+        setPast((p) => [...p.slice(-39), cloneSketchLayout(d.startDoc)])
+        setFuture([])
+        flash('已拖动分隔线调节分区大小（可撤销；再次点击分隔线附近可直接拖动）')
+      }
+      return
+    }
     if (d.mode === 'pan') {
       // 效果图舞台里没有拖动 → 当作点击选格
       if (!d.moved && stage === 'render') {
@@ -223,12 +267,13 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       setPreview(null)
       return
     }
-    const res = tryStroke(W, H, doc.lines, { x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 }, { step: snapStep })
+    const res = tryStroke(W, H, doc.lines, { x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 }, { step: snapStep, freeLength: spanMode === 'stroke' })
     setPreview(null)
     if (res.ok && res.line) {
       const nextLines = [...doc.lines, res.line]
       const nextOverrides = pruneOverrides(doc.overrides, W, H, nextLines)
-      push({ ...doc, lines: nextLines, overrides: nextOverrides })
+      const nextOpts = pruneCellOpts(doc.cellOpts, W, H, nextLines)
+      push({ ...doc, lines: nextLines, overrides: nextOverrides, cellOpts: nextOpts })
       setSelectedKey(null)
       return
     }
@@ -243,6 +288,17 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
     if (m === 'auto') delete nextOverrides[selectedCell.key]
     else nextOverrides[selectedCell.key] = m
     push({ ...doc, overrides: nextOverrides })
+  }
+
+  const setCellOpt = (patch: Partial<SketchCellOpts>) => {
+    if (!selectedCell) return
+    const next = { ...(doc.cellOpts ?? {}) }
+    const merged: SketchCellOpts = { ...(next[selectedCell.key] ?? {}), ...patch }
+    if (!merged.openDir) delete merged.openDir
+    if (!merged.glass) delete merged.glass
+    if (merged.openDir || merged.glass) next[selectedCell.key] = merged
+    else delete next[selectedCell.key]
+    push({ ...doc, cellOpts: next })
   }
 
   const switchStage = (s: Stage) => {
@@ -282,8 +338,9 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
     const d = clampN(Math.round(Number.isFinite(src.d) && src.d > 0 ? src.d : doc.depth), 200, 1000)
     const lines = pruneLines(w, h, doc.lines)
     const overrides = pruneOverrides(doc.overrides, w, h, lines)
+    const cellOpts = pruneCellOpts(doc.cellOpts, w, h, lines)
     const dropped = doc.lines.length - lines.length
-    push({ ...doc, width: w, height: h, depth: d, lines, overrides })
+    push({ ...doc, width: w, height: h, depth: d, lines, overrides, cellOpts })
     resetFit(w, h)
     setSelectedKey(null)
     setSizeOpen(false)
@@ -335,7 +392,9 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       ? '擦除：点一下白色分隔线即可删除，相邻分区自动合并'
       : tool === 'pan'
         ? '平移：按住画布拖动；滚轮可缩放；点「适应画布」回到全景'
-        : '在格子里按住拖一小段（横或竖），松手自动撑满整个格子并对齐隔壁；单击格子可手动指定功能'
+        : spanMode === 'stroke'
+          ? '笔触长度模式：按住拖多长就生成多长（自动吸附到边缘/网格）；笔尖按在已有的白线上拖动可直接调节分区大小'
+          : '在格子里按住拖一小段（横或竖），松手自动撑满整个格子并对齐隔壁；按在白线上拖动可调节大小；单击格子可指定功能'
 
   const stageName = editingExisting ? `正在编辑草图 · ${W}×${H}×${D}` : `新画柜 · ${W}×${H}×${D}`
 
@@ -385,6 +444,13 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
               <span>吸附</span>
               <select data-sketch-snap value={snapStep} onChange={(e) => setSnapStep(Number(e.target.value))}>
                 {[10, 20, 50].map((t) => <option key={t} value={t}>{t}mm</option>)}
+              </select>
+            </label>
+            <label className="sk-select" title="划线方式：整格贯穿=一笔自动撑满整个格子；按笔触长度=想画多长生成多长（局部线也能生成对应长度的隔板）">
+              <span>划线</span>
+              <select data-sketch-span value={spanMode} onChange={(e) => setSpanMode(e.target.value as 'full' | 'stroke')}>
+                <option value="full">整格贯穿</option>
+                <option value="stroke">按笔触长度</option>
               </select>
             </label>
             <button type="button" className={`sk-tool ${showHints ? 'active' : ''}`} data-toggle-hints onClick={() => setShowHints((v) => !v)} title="显示/隐藏分区功能标注">
@@ -499,7 +565,30 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
                     )
                   })}
                 </div>
-                <div className="sk-palette-tip">点格子即可选择；换功能后线稿与效果图同步更新</div>
+                {(selectedCell.module === 'door' || selectedCell.module === 'doubleDoor') && (() => {
+                  const opt = doc.cellOpts?.[selectedCell.key] ?? {}
+                  const dirs: Array<{ v: NonNullable<SketchCellOpts['openDir']> | 'auto'; label: string }> = [
+                    { v: 'auto', label: '默认开向' }, { v: 'left', label: '左翻' }, { v: 'right', label: '右翻' },
+                    { v: 'up', label: '上翻' }, { v: 'down', label: '下翻' }, { v: 'slide', label: '推拉' },
+                  ]
+                  return (
+                    <>
+                      <div className="sk-palette-sub">柜门开启方式</div>
+                      <div className="sk-palette-opts sk-palette-door">
+                        {dirs.map((d) => (
+                          <button key={d.v} type="button" data-set-open-dir={d.v} className={(opt.openDir ?? 'auto') === d.v ? 'active' : ''}
+                            onClick={() => setCellOpt({ openDir: d.v === 'auto' ? undefined : d.v })}>{d.label}</button>
+                        ))}
+                      </div>
+                      <div className="sk-palette-sub">柜门材质</div>
+                      <div className="sk-palette-opts sk-palette-door">
+                        <button type="button" data-set-glass="0" className={!opt.glass ? 'active' : ''} onClick={() => setCellOpt({ glass: false })}>不透明门板</button>
+                        <button type="button" data-set-glass="1" className={opt.glass ? 'active' : ''} onClick={() => setCellOpt({ glass: true })}>透明玻璃门</button>
+                      </div>
+                    </>
+                  )
+                })()}
+                <div className="sk-palette-tip">点格子即可选择；换功能 / 开启方式 / 玻璃门后线稿、效果图与生成的柜体同步更新</div>
               </div>
             )}
 

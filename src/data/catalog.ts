@@ -100,6 +100,9 @@ export const HARDWARE_CATALOG: Array<{ type: HardwareType; name: string; group: 
   { type: 'shelfBracket', name: '层板托架', group: '金属支架' },
   { type: 'railBracket', name: '挂衣杆支架', group: '金属支架' },
   { type: 'wireShelf', name: '网格层板', group: '金属支架' },
+  { type: 'wallBasket', name: '墙上置物篮（洗漱用品）', group: '墙面收纳' },
+  { type: 'towelBar', name: '毛巾杆', group: '墙面收纳' },
+  { type: 'hookRail', name: '墙面挂钩排', group: '墙面收纳' },
   { type: 'catPost', name: '剑麻爬柱', group: '猫具组件' },
   { type: 'catPlatform', name: '猫跳台', group: '猫具组件' },
   { type: 'catHouse', name: '猫窝 / 城堡屋', group: '猫具组件' },
@@ -112,6 +115,7 @@ export const HARDWARE_CATALOG: Array<{ type: HardwareType; name: string; group: 
 
 export const CAT_HARDWARE = HARDWARE_CATALOG.filter((h) => h.group === '猫具组件')
 export const METAL_HARDWARE = HARDWARE_CATALOG.filter((h) => h.group === '金属支架')
+export const WALL_HARDWARE = HARDWARE_CATALOG.filter((h) => h.group === '墙面收纳')
 
 export const DOOR_TYPES = [
   { id: 'leftHinge', name: '左开平开门' },
