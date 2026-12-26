@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type {
-  AddBoardKind, Annotation, AnnotationTarget, BoardSpec, Cabinet, Door, DoorCover, Drawer, EdgeBandSpec, Hardware, HardwareProduct, MachiningFeature, Material, Panel, ProductionSettings, Project, ProjectMeta, SelectScope, ToolMode, Vec3, ViewMode,
+  AddBoardKind, Annotation, AnnotationTarget, BoardSpec, Cabinet, Door, DoorCover, DrawnStructure, Drawer, EdgeBandSpec, Hardware, HardwareProduct, MachiningFeature, Material, Panel, ProductionSettings, Project, ProjectMeta, SelectScope, ToolMode, Vec3, ViewMode,
 } from '../types'
 import { DEFAULT_MATERIALS } from '../data/materials'
 import { createDefaultProductionSettings, normalizeProductionSettings } from '../data/production'
@@ -11,7 +11,7 @@ import type { CutJob, CutSpec } from '../engine/cut'
 import { createFreeBoard, createManualBoard } from '../engine/edit'
 import { defaultAnnotationPlacement, findTargetCenter, normalizeAnnotations } from '../engine/annotations'
 import { createCabinet, createFreeform, createHardware, createProject, uid } from '../data/factory'
-import type { CatalogItem } from '../data/catalog'
+import { CATALOG, type CatalogItem } from '../data/catalog'
 import { createDefaultHardwareProducts, findHardwareProduct, LEGACY_HARDWARE_PRODUCT } from '../data/hardwareProducts'
 import {
   buildDrawerFromProduct, buildHardwareInstance, checkHardwareFit, hardwareOpenTarget, importHardwareProductsJson,
@@ -67,6 +67,16 @@ interface StudioState {
   closeSketch: () => void
   /** 提交画柜结果：同 id 替换旧柜体，否则追加；选中新柜体并回到 3D 视图 */
   commitSketch: (cabinet: Cabinet) => void
+  /** 手绘结构工坊（笔触画金属置衣区 / 猫爬架）是否打开 */
+  drawnOpen: boolean
+  /** 正在重新编辑的手绘结构柜体 id；为空表示新建 */
+  drawnCabinetId: string | null
+  /** 请求三维相机聚焦到指定柜体（生成手绘结构后自动对准成品） */
+  cameraFocus: { id: string; nonce: number } | null
+  openDrawn: (cabinetId?: string | null) => void
+  closeDrawn: () => void
+  /** 提交手绘结构：同 id 更新手绘柜体，否则新建并自动匹配五金；选中并回到 3D */
+  commitDrawn: (input: { cabinetId?: string | null; drawn: DrawnStructure; name?: string }) => string | null
   /** 选择目标：part=点击选部件，whole=点击选整个柜体（改色/删除/切割等作用于整柜） */
   selectScope: SelectScope
   /** 加板工具添加的板件类型 */
@@ -289,6 +299,9 @@ export const useStore = create<StudioState>((set, get) => ({
   boardCut: null,
   sketchOpen: false,
   sketchCabinetId: null,
+  drawnOpen: false,
+  drawnCabinetId: null,
+  cameraFocus: null,
   selectScope: 'part',
   addKind: 'shelf',
   fitResult: null,
@@ -418,6 +431,7 @@ export const useStore = create<StudioState>((set, get) => ({
     const hwMap = new Map<string, string>()
     copy.hardware = copy.hardware.map((p) => { const nid = uid(); hwMap.set(p.id, nid); return { ...p, id: nid } })
     copy.removedIds = (source.removedIds ?? []).map((id) => id.replace(source.id, copy.id))
+    if (copy.drawn) copy.hardware = calculateCabinet(copy).hardware
     // 文字说明随柜体复制，关联的部件 id 同步重映射
     copy.annotations = (source.annotations ?? []).map((a) => {
       let target = a.target
@@ -463,6 +477,76 @@ export const useStore = create<StudioState>((set, get) => ({
   openSketch: (cabinetId = null) => {
     if (!get().project) get().newProject('自由画柜')
     set({ sketchOpen: true, sketchCabinetId: cabinetId ?? null })
+  },
+  openDrawn: (cabinetId = null) => {
+    if (!get().project) get().newProject('手绘结构')
+    set({ drawnOpen: true, drawnCabinetId: cabinetId ?? null })
+  },
+  closeDrawn: () => set({ drawnOpen: false, drawnCabinetId: null }),
+  commitDrawn: ({ cabinetId, drawn, name }) => {
+    const state = get()
+    const project = state.project
+    if (!project) return null
+    const existing = cabinetId ? project.cabinets.find((c) => c.id === cabinetId && c.drawn) : undefined
+    const label = drawn.mode === 'metal' ? '金属置衣架' : '猫爬架'
+    if (existing) {
+      mutate(get, set, (p) => ({
+        ...p,
+        cabinets: p.cabinets.map((c) => {
+          if (c.id !== existing.id) return c
+          const next: Cabinet = {
+            ...c,
+            ...(name?.trim() ? { name: name.trim() } : {}),
+            width: drawn.width,
+            height: drawn.height,
+            depth: drawn.depth,
+            outline: [[0, 0], [drawn.width, 0], [drawn.width, drawn.depth], [0, drawn.depth]],
+            contour: undefined,
+            drawn,
+            // 重新提交手绘结构时恢复被删除的自动件，但保留手动拖动/改尺寸的结果（customized）
+            removedIds: (c.removedIds ?? []).filter((id) => !id.startsWith(`${c.id}-drawn-`)),
+          }
+          return calculateCabinet(next)
+        }),
+      }), { recalc: false })
+      const cab = get().project?.cabinets.find((c) => c.id === existing.id)
+      const gen = cab ? cab.hardware.filter((h) => h.id.startsWith(`${cab.id}-drawn-`)).length : 0
+      set({ drawnOpen: false, drawnCabinetId: null, selectedCabinetId: existing.id, selection: null, view: '3d', cameraFocus: { id: existing.id, nonce: Date.now() } })
+      get().showToast(`已更新手绘${label}「${cab?.name ?? ''}」：${drawn.units.length} 个笔触部件 · 自动匹配共 ${gen} 个组件`)
+      setTimeout(() => get().showToast(null), 3000)
+      return existing.id
+    }
+    const cat = CATALOG.find((c) => c.category === (drawn.mode === 'metal' ? 'metalWardrobe' : 'catTree'))
+    if (!cat) return null
+    const base = createCabinet(cat, project.settings)
+    const prefix = drawn.mode === 'metal' ? '手绘金属置衣架' : '手绘猫爬架'
+    const same = project.cabinets.filter((c) => c.name.startsWith(prefix)).length
+    const nextX = project.cabinets.reduce((m, c) => Math.max(m, c.position[0] + c.width), 0)
+    let cab: Cabinet = {
+      ...base,
+      name: name?.trim() || `${prefix} ${same + 1}`,
+      width: drawn.width,
+      height: drawn.height,
+      depth: drawn.depth,
+      position: [nextX > 0 ? nextX + 500 : 0, 0, 0],
+      outline: [[0, 0], [drawn.width, 0], [drawn.width, drawn.depth], [0, drawn.depth]],
+      contour: undefined,
+      panels: [],
+      doors: [],
+      drawers: [],
+      hardware: [],
+      annotations: [],
+      removedIds: [],
+      materialId: drawn.mode === 'metal' ? 'gray' : 'lightWood',
+      drawn,
+    }
+    cab = calculateCabinet(cab)
+    mutate(get, set, (p) => ({ ...p, cabinets: [...p.cabinets, cab] }), { recalc: false })
+    const gen = cab.hardware.filter((h) => h.id.startsWith(`${cab.id}-drawn-`)).length
+    set({ drawnOpen: false, drawnCabinetId: null, selectedCabinetId: cab.id, selection: null, view: '3d', cameraFocus: { id: cab.id, nonce: Date.now() } })
+    get().showToast(`已生成「${cab.name}」：${drawn.units.length} 个笔触部件 · 自动匹配共 ${gen} 个组件，可点选拖动/改尺寸继续编辑`)
+    setTimeout(() => get().showToast(null), 3600)
+    return cab.id
   },
   closeSketch: () => set({ sketchOpen: false, sketchCabinetId: null }),
   commitSketch: (cabinet) => {
@@ -782,7 +866,11 @@ export const useStore = create<StudioState>((set, get) => ({
   },
   updateHardware: (cabinetId, id, patch) => mutate(get, set, (p) => ({
     ...p,
-    cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, hardware: c.hardware.map((x) => x.id === id ? { ...x, ...patch } : x) } : c),
+    cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, hardware: c.hardware.map((x) => x.id === id ? {
+      ...x, ...patch,
+      // 手动改尺寸/位置/旋转后标记 customized：重算结构（含手绘结构）时保留用户调整
+      ...(('position' in patch || 'size' in patch || 'rotation' in patch) ? { customized: true } : {}),
+    } : x) } : c),
   }), { recalc: false }),
   removeHardware: (cabinetId, id) => {
     mutate(get, set, (p) => ({
@@ -1320,7 +1408,7 @@ export const useStore = create<StudioState>((set, get) => ({
         cabinets: s.project.cabinets.map((c) => {
           if (c.id !== cabinetId) return c
           if (kind === 'panel') return { ...c, panels: c.panels.map((x) => x.id === id ? { ...x, ...patch, ...mark } as Panel : x) }
-          return { ...c, hardware: c.hardware.map((x) => x.id === id ? { ...x, ...patch } as Hardware : x) }
+          return { ...c, hardware: c.hardware.map((x) => x.id === id ? { ...x, ...patch, ...mark } as Hardware : x) }
         }),
       },
     }

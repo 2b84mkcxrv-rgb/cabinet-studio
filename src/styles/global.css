@@ -1184,3 +1184,75 @@ a { color: inherit; }
 .bc-foot{display:flex;align-items:center;gap:10px;padding:10px 16px;border-top:1px solid var(--border,#e5e7eb)}
 .bc-foot-tip{flex:1;font-size:12px;color:var(--muted,#6b7280)}
 @media(max-width:760px){.bc-body{grid-template-columns:1fr}.bc-right{border-left:0;padding-left:0;border-top:1px solid var(--border,#e5e7eb);padding-top:10px}}
+
+/* ===== 手绘结构工坊（笔触画金属置衣区 / 猫爬架） ===== */
+.ds-overlay{position:fixed;inset:0;z-index:62;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:14px}
+.ds-card{width:min(1180px,100%);max-height:95vh;overflow:auto;background:var(--panel,#fff);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.28);display:flex;flex-direction:column}
+.ds-head{display:flex;align-items:center;gap:10px;padding:11px 16px;border-bottom:1px solid var(--border,#e5e7eb);flex-wrap:wrap}
+.ds-head strong{display:flex;align-items:center;gap:6px;font-size:14px}
+.ds-mode-tabs{display:flex;gap:4px;padding:3px;border-radius:9px;background:#f1f5f9}
+.ds-mode-tabs button{border:0;background:transparent;padding:5px 12px;border-radius:7px;font-size:12.5px;font-weight:600;color:#475569;cursor:pointer}
+.ds-mode-tabs button.active{background:#2563eb;color:#fff}
+.ds-mode-tabs button:disabled{opacity:.45;cursor:not-allowed}
+.ds-head-meta{flex:1;font-size:12px;color:var(--muted,#6b7280);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ds-body{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(290px,1fr);gap:14px;padding:12px 16px}
+.ds-left{min-width:0}
+.ds-brushes{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+.ds-brushes button{border:1px solid var(--border,#dbe2ea);background:#fff;color:#334155;padding:5px 10px;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer}
+.ds-brushes button.active{background:#0f172a;color:#fff;border-color:#0f172a}
+.ds-brush-hint{font-size:11.5px;color:var(--muted,#6b7280);margin-left:2px}
+.ds-svg{width:100%;height:auto;display:block;border-radius:10px;border:1px solid var(--border,#e5e7eb);cursor:crosshair;user-select:none;touch-action:none;background:#fff}
+.ds-bg{fill:#f8fafc}
+.ds-wall{fill:#ffffff;stroke:#cbd5e1;stroke-width:1.4}
+.ds-grid{stroke:#eef2f7;stroke-width:1}
+.ds-floor{stroke:#64748b;stroke-width:2.2}
+.ds-dim{font-size:11.5px;fill:#64748b;font-weight:600}
+.ds-unit{cursor:pointer}
+.ds-unit.preview{opacity:.55;pointer-events:none}
+.ds-unit.preview *{stroke-dasharray:5 4}
+.ds-u-metal{fill:#c7cfd8;stroke:#475569;stroke-width:1.6}
+.ds-u-slot{stroke:#64748b;stroke-width:1}
+.ds-u-shelf{fill:url(#ds-mesh) #e2e8f0;stroke:#475569;stroke-width:1.6}
+.ds-u-shelf-top{stroke:#f8fafc;stroke-width:1.4}
+.ds-u-rod{stroke:#b08d57;stroke-width:5;stroke-linecap:round}
+.ds-u-rod-end{fill:#d6bc8d;stroke:#7c6236;stroke-width:1.2}
+.ds-u-post{fill:#d9bd92;stroke:#7c5f3d;stroke-width:1.6}
+.ds-u-wood{fill:#c49a6c;stroke:#6b4f33;stroke-width:1.6}
+.ds-u-wood-hi{stroke:#f1dcc0;stroke-width:1.4}
+.ds-u-wood-hi2{fill:#a87e52;stroke:#6b4f33;stroke-width:1}
+.ds-u-hole{fill:#2f241a;stroke:#6b4f33;stroke-width:1.4}
+.ds-u-ladder-rail{stroke:#8a6a45;stroke-width:3.2;stroke-linecap:round}
+.ds-u-ladder-rung{stroke:#8a6a45;stroke-width:2.2;stroke-linecap:round}
+.ds-u-hammock{fill:none;stroke:#64748b;stroke-width:4;stroke-linecap:round}
+.ds-u-hammock-rope{stroke:#94a3b8;stroke-width:1.2;stroke-dasharray:4 3}
+.ds-sel-box{fill:rgba(37,99,235,.06);stroke:#2563eb;stroke-width:1.5;stroke-dasharray:5 4;pointer-events:none}
+.ds-live{fill:none;stroke:#2563eb;stroke-width:3;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
+.ds-msg{margin-top:8px;font-size:12px;line-height:1.5;padding:7px 10px;border-radius:8px;background:#f1f5f9;color:#475569;min-height:34px}
+.ds-msg.ok{background:#ecfdf5;color:#065f46}
+.ds-msg.bad{background:#fef2f2;color:#991b1b}
+.ds-right{border-left:1px solid var(--border,#e5e7eb);padding-left:14px;min-width:0}
+.ds-section-title{font-size:12px;font-weight:700;color:var(--muted,#64748b);margin:8px 0 6px}
+.ds-grid2{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px}
+.ds-field{display:flex;align-items:center;gap:4px;font-size:11.5px;color:#475569;border:1px solid var(--border,#e2e8f0);border-radius:8px;padding:4px 7px;background:#fff;min-width:0}
+.ds-field span{white-space:nowrap}
+.ds-field input{flex:1;min-width:0;width:100%;border:0;outline:0;font-size:12px;font-weight:600;color:#0f172a;background:transparent;padding:1px 0}
+.ds-field em{font-style:normal;color:#94a3b8;font-size:10.5px}
+.ds-field-wide{grid-column:1 / -1}
+.ds-list{display:flex;flex-direction:column;gap:4px;max-height:210px;overflow:auto}
+.ds-row{display:flex;align-items:center;gap:7px;padding:5px 8px;border:1px solid var(--border,#e5e7eb);border-radius:8px;font-size:12px;cursor:pointer;background:#fff}
+.ds-row.on{border-color:#2563eb;background:#eff6ff}
+.ds-row-idx{width:17px;height:17px;border-radius:999px;background:#e2e8f0;color:#475569;font-size:10.5px;display:flex;align-items:center;justify-content:center;flex:none}
+.ds-row-name{font-weight:700;color:#0f172a;white-space:nowrap}
+.ds-row-meta{flex:1;text-align:right;color:#64748b;font-size:11px}
+.ds-row-del{border:0;background:transparent;color:#94a3b8;cursor:pointer;padding:2px;display:flex;border-radius:5px}
+.ds-row-del:hover{background:#fee2e2;color:#dc2626}
+.ds-empty{font-size:11.5px;color:var(--muted,#6b7280);padding:8px;border:1px dashed var(--border,#dbe2ea);border-radius:8px}
+.ds-notes{margin:8px 0 0;padding-left:16px;font-size:11.5px;color:var(--muted,#6b7280);line-height:1.6}
+.ds-foot{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border,#e5e7eb);flex-wrap:wrap}
+.ds-foot-tip{flex:1;font-size:11.5px;color:var(--muted,#6b7280);min-width:140px}
+@media(max-width:860px){
+  .ds-body{grid-template-columns:1fr}
+  .ds-right{border-left:0;padding-left:0;border-top:1px solid var(--border,#e5e7eb);padding-top:8px}
+  .ds-head-meta{display:none}
+  .ds-foot-tip{display:none}
+}

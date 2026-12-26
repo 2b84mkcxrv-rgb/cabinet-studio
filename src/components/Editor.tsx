@@ -14,6 +14,7 @@ import { ProductionCenter } from './ProductionCenter'
 import { OutlineEditor } from './OutlineEditor'
 import { SketchStudio } from './SketchStudio'
 import { BoardCutEditor } from './BoardCutEditor'
+import { DrawnStudio } from './DrawnStudio'
 
 const VIEWS: Array<{ id: ViewMode; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: '3d', name: '3D 视图', icon: Box },
@@ -38,6 +39,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [prodOpen, setProdOpen] = useState(false)
   const boardCut = useStore((s) => s.boardCut)
+  const drawnOpen = useStore((s) => s.drawnOpen)
   const outlineOpen = useStore((s) => s.outlineOpen)
   const setOutlineOpen = useStore((s) => s.setOutlineOpen)
   const sketchOpen = useStore((s) => s.sketchOpen)
@@ -73,7 +75,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
 
   return (
     <div className="editor">
-      <Toolbar onExport={() => setExportOpen(true)} onHome={onHome} onProduction={() => setProdOpen(true)} onOutline={() => setOutlineOpen(true)} onSketch={() => useStore.getState().openSketch()} />
+      <Toolbar onExport={() => setExportOpen(true)} onHome={onHome} onProduction={() => setProdOpen(true)} onOutline={() => setOutlineOpen(true)} onSketch={() => useStore.getState().openSketch()} onDrawn={() => useStore.getState().openDrawn()} />
       <div className={`editor-body ${mobileLibrary ? 'show-library' : ''} ${mobileProperties ? 'show-properties' : ''}`}>
         <div
           className={`mobile-scrim ${mobileLibrary || mobileProperties ? 'visible' : ''}`}
@@ -130,6 +132,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
       {outlineOpen && <OutlineEditor onClose={() => setOutlineOpen(false)} />}
       {sketchOpen && <SketchStudio onClose={() => useStore.getState().closeSketch()} />}
       {boardCut && <BoardCutEditor />}
+      {drawnOpen && <DrawnStudio />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   )

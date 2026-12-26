@@ -15,6 +15,7 @@ import {
   arcBand, arcGeom, contourMetrics, ensureContourCCW, flattenContour, flattenWithSegs, offsetPolygon,
 } from './contour'
 import { generateStructure } from './structures'
+import { buildDrawnHardware } from './drawn'
 import { buildFrontProfile, buildSideProfile } from './outline3d'
 import { hingeCountFor } from './features'
 
@@ -177,6 +178,37 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
       doors: cabinet.doors,
       drawers: cabinet.drawers,
       hardware: [...cabinet.hardware, ...extra],
+      annotations: cabinet.annotations ?? [],
+      removedIds: cabinet.removedIds ?? [],
+    }
+  }
+  // 手绘结构（笔触画金属置衣区 / 猫爬架）：五金全部由笔触草稿生成；保留用户手动增删/拖动/改尺寸的结果
+  if (cabinet.drawn) {
+    const drawn = buildDrawnHardware(cabinet)
+    const drawnPrefix = `${cabinet.id}-drawn-`
+    const oldMap = new Map(cabinet.hardware.map((h) => [h.id, h]))
+    const removed = new Set(cabinet.removedIds ?? [])
+    const merged = drawn.map((h) => {
+      const old = oldMap.get(h.id)
+      if (!old) return h
+      return {
+        ...h,
+        materialId: old.materialId ?? h.materialId,
+        visible: old.visible,
+        spin: old.spin,
+        extended: old.extended,
+        ...(old.customized ? { position: old.position, size: old.size, rotation: old.rotation, customized: true } : {}),
+      }
+    })
+    const manual = cabinet.hardware.filter((h) => !h.id.startsWith(drawnPrefix))
+    return {
+      ...cabinet,
+      outline: cabinet.outline?.length ? cabinet.outline : shapeOutline('oneLine', cabinet.width, cabinet.depth),
+      contour: undefined,
+      panels: cabinet.panels,
+      doors: cabinet.doors,
+      drawers: cabinet.drawers,
+      hardware: [...merged, ...manual].filter((h) => !removed.has(h.id)),
       annotations: cabinet.annotations ?? [],
       removedIds: cabinet.removedIds ?? [],
     }

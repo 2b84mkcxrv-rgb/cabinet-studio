@@ -1263,6 +1263,30 @@ function CameraBridge({ cameraRef }: { cameraRef: CameraRef }) {
   return null
 }
 
+/** 生成手绘结构 / 重新保存后把三维相机对准成品柜体，避免新柜在画面外看不到 */
+function CameraFocus() {
+  const camera = useThree((s) => s.camera)
+  const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null
+  const focus = useStore((s) => s.cameraFocus)
+  useEffect(() => {
+    if (!focus || !controls) return
+    const cab = useStore.getState().project?.cabinets.find((c) => c.id === focus.id)
+    if (!cab) return
+    const target = new THREE.Vector3(
+      (cab.position[0] + cab.width / 2) / 1000,
+      Math.min(1.7, Math.max(0.6, cab.height / 2000)),
+      (cab.position[2] + cab.depth / 2) / 1000,
+    )
+    const span = Math.max(cab.width, cab.height, cab.depth) / 1000
+    const dist = Math.max(2.6, span * 1.75 + 0.9)
+    const dir = new THREE.Vector3(0.55, 0.36, 0.75).normalize()
+    camera.position.copy(target).addScaledVector(dir, dist)
+    controls.target.copy(target)
+    controls.update()
+  }, [focus, camera, controls])
+  return null
+}
+
 function Scene({ cameraRef }: { cameraRef: CameraRef }) {
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
@@ -1273,6 +1297,7 @@ function Scene({ cameraRef }: { cameraRef: CameraRef }) {
   return (
     <>
       <CameraBridge cameraRef={cameraRef} />
+      <CameraFocus />
       <color attach="background" args={['#1b1f26']} />
       <fog attach="fog" args={['#1b1f26', 12, 32]} />
       <ambientLight intensity={0.85} />

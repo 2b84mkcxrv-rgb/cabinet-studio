@@ -470,6 +470,36 @@ export interface SketchLayout {
   doorMaterialId?: string
 }
 
+/** 手绘结构部件（笔触画金属置衣架 / 猫爬架）：坐标为画布立面 mm（X 向右，Y 向上，原点左下角） */
+export interface DrawnUnit {
+  id: string
+  /** upright=立柱 shelf=网格层板 rod=挂衣杆 post=剑麻柱 platform=跳台 house=猫窝 ladder=爬梯 hammock=吊床 bridge=跳桥 */
+  kind: 'upright' | 'shelf' | 'rod' | 'post' | 'platform' | 'house' | 'ladder' | 'hammock' | 'bridge'
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  /** 可选手动覆盖尺寸（mm）：w=宽 / h=高 / d=深 */
+  w?: number
+  h?: number
+  d?: number
+}
+
+/** 手绘结构草图：笔触识别出的部件 + 画布尺寸与自动匹配参数；重算时由引擎生成真实可编辑五金 */
+export interface DrawnStructure {
+  mode: 'metal' | 'cat'
+  width: number
+  height: number
+  depth: number
+  units: DrawnUnit[]
+  /** 金属=立柱截面；猫爬架=剑麻柱直径 */
+  postSize?: number
+  /** 金属=层板/挂衣杆默认深度（mm） */
+  shelfDepth?: number
+  /** 猫爬架=跳台/平台默认深度（mm） */
+  platformSize?: number
+}
+
 export interface Cabinet {
   id: string
   name: string
@@ -518,6 +548,8 @@ export interface Cabinet {
   freeform?: boolean
   /** 自由画柜草图：存在时柜体的板件/门板/抽屉完全由草图生成，重算时原样保留，可在「自由画柜」里重新编辑 */
   sketch?: SketchLayout
+  /** 手绘结构：笔触画金属置换区 / 猫爬架，生成真实五金并可持续编辑 */
+  drawn?: DrawnStructure
 }
 
 export interface ProjectSettings {

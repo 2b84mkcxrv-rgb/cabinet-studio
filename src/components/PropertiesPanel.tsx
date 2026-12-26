@@ -9,6 +9,7 @@ import { describeAnnotationTarget, resolveAnnotation } from '../engine/annotatio
 import { checkHardwareFit, hardwareOpenLabel, isFixtureProduct, sinkCutout } from '../engine/hardware'
 import { hingeCountFor } from '../engine/features'
 import { sketchStats } from '../engine/sketch'
+import { DRAWN_MODE_LABEL, drawnStats } from '../engine/drawn'
 import { DOOR_COVER_LABELS } from '../data/production'
 import { OPENING_FILL_LABELS, OPENING_KIND_LABELS, isOpeningUnsupported, openingSummary, validateDoorOpenings } from '../engine/openings'
 import {
@@ -67,7 +68,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   const {
     updateCabinet, updatePanel, updateDoor, updateDrawer, updateHardware, removePanel, removeHardware,
     toggleDoor, toggleDrawer, addAnnotation, updateAnnotation, removeAnnotation, selectPart,
-    addHardwareProduct, clearFitResult, setOutlineOpen, openSketch,
+    addHardwareProduct, clearFitResult, setOutlineOpen, openSketch, openDrawn,
   } = useStore()
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
 
@@ -165,7 +166,30 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
             </Section>
           )
         })()}
-        {!isFree && !cabinet.sketch && (
+        {!isFree && !cabinet.sketch && cabinet.drawn && (() => {
+          const ds = drawnStats(cabinet)
+          return (
+            <Section title={`手绘结构 · ${DRAWN_MODE_LABEL[cabinet.drawn!.mode]}`}>
+              <div className="field name-field"><span>名称</span><input data-drawn-cab-name value={cabinet.name} onChange={(e) => updateCabinet(cabinet.id, { name: e.target.value })} /></div>
+              <div className="field-grid">
+                <NumberField label="整体宽度 W" value={cabinet.width} min={300} suffix="mm" onChange={(v) => updateCabinet(cabinet.id, { width: v })} />
+                <NumberField label="整体高度 H" value={cabinet.height} min={300} suffix="mm" onChange={(v) => updateCabinet(cabinet.id, { height: v })} />
+                <NumberField label="深度 D" value={cabinet.depth} min={150} suffix="mm" onChange={(v) => updateCabinet(cabinet.id, { depth: v })} />
+              </div>
+              <div className="field-note" data-drawn-summary>
+                由「手绘架体」笔触自动生成：笔触部件 <strong>{ds?.units ?? 0}</strong> 个（{cabinet.drawn!.mode === 'metal' ? '立柱 / 网格层板 / 挂衣杆' : '剑麻柱 / 跳台 / 猫窝 / 爬梯 / 吊床 / 跳桥'}）· 自动匹配零件 <strong>{ds?.autoMatched ?? 0}</strong> 个 · 共 <strong>{ds?.hardware ?? 0}</strong> 个组件。
+              </div>
+              <div className="field-note">点选任意部件后：用工具栏「移动」拖到任意位置（上下左右前后跟随笔触）、「旋转」转向，或在下方改尺寸 / 材质 / 删除；改笔触布局或重新画请点下面按钮。自动匹配的托臂 / 挂衣杆支架 / 底座被删除后重算不再出现，重新保存手绘结构会恢复。</div>
+              <div className="button-row">
+                <button className="btn outline small full" data-edit-drawn onClick={() => openDrawn(cabinet.id)}><PenLine size={13} /> 重新编辑手绘结构（改笔触 / 加层板 / 加柱子）</button>
+              </div>
+              <div className="button-row">
+                <button className="btn ghost small full" data-open-drawn-new onClick={() => openDrawn(null)}><PenLine size={13} /> 另画一个新架子（金属置衣区 / 猫爬架）</button>
+              </div>
+            </Section>
+          )
+        })()}
+        {!isFree && !cabinet.sketch && !cabinet.drawn && (
         <Section title="柜体基本参数">
           <div className="field name-field"><span>名称</span><input value={cabinet.name} onChange={(e) => updateCabinet(cabinet.id, { name: e.target.value })} /></div>
           <label className="field"><span>柜体类型</span><select value={cabinet.shape} onChange={(e) => updateCabinet(cabinet.id, { shape: e.target.value as Cabinet['shape'], outline: [], contour: undefined })}>
