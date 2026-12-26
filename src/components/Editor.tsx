@@ -12,6 +12,7 @@ import { AISettings } from './AISettings'
 import { DeleteDialog } from './DeleteDialog'
 import { ProductionCenter } from './ProductionCenter'
 import { OutlineEditor } from './OutlineEditor'
+import { SketchStudio } from './SketchStudio'
 
 const VIEWS: Array<{ id: ViewMode; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: '3d', name: '3D 视图', icon: Box },
@@ -37,6 +38,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
   const [prodOpen, setProdOpen] = useState(false)
   const outlineOpen = useStore((s) => s.outlineOpen)
   const setOutlineOpen = useStore((s) => s.setOutlineOpen)
+  const sketchOpen = useStore((s) => s.sketchOpen)
   const [mobileLibrary, setMobileLibrary] = useState(false)
   const [mobileProperties, setMobileProperties] = useState(false)
 
@@ -69,7 +71,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
 
   return (
     <div className="editor">
-      <Toolbar onExport={() => setExportOpen(true)} onHome={onHome} onProduction={() => setProdOpen(true)} onOutline={() => setOutlineOpen(true)} />
+      <Toolbar onExport={() => setExportOpen(true)} onHome={onHome} onProduction={() => setProdOpen(true)} onOutline={() => setOutlineOpen(true)} onSketch={() => useStore.getState().openSketch()} />
       <div className={`editor-body ${mobileLibrary ? 'show-library' : ''} ${mobileProperties ? 'show-properties' : ''}`}>
         <div
           className={`mobile-scrim ${mobileLibrary || mobileProperties ? 'visible' : ''}`}
@@ -124,6 +126,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
       {aiOpen && <AISettings onClose={() => setAIOpen(false)} />}
       {prodOpen && <ProductionCenter onClose={() => setProdOpen(false)} />}
       {outlineOpen && <OutlineEditor onClose={() => setOutlineOpen(false)} />}
+      {sketchOpen && <SketchStudio onClose={() => useStore.getState().closeSketch()} />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   )

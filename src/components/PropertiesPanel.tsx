@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload, AlertTriangle, Wrench, Check, Circle, Square, Trash2, Pentagon } from 'lucide-react'
+import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload, AlertTriangle, Wrench, Check, Circle, Square, Trash2, Pentagon, PenLine } from 'lucide-react'
 import { RULES } from '../engine/calc'
 import { DOOR_TYPES, SHAPES } from '../data/catalog'
 import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, defaultSurface, needsSecondColor } from '../data/materials'
@@ -8,6 +8,7 @@ import { addVertex, removeVertex } from '../engine/geometry'
 import { describeAnnotationTarget, resolveAnnotation } from '../engine/annotations'
 import { checkHardwareFit, hardwareOpenLabel, isFixtureProduct, sinkCutout } from '../engine/hardware'
 import { hingeCountFor } from '../engine/features'
+import { sketchStats } from '../engine/sketch'
 import { DOOR_COVER_LABELS } from '../data/production'
 import { OPENING_FILL_LABELS, OPENING_KIND_LABELS, isOpeningUnsupported, openingSummary, validateDoorOpenings } from '../engine/openings'
 import {
@@ -66,7 +67,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   const {
     updateCabinet, updatePanel, updateDoor, updateDrawer, updateHardware, removePanel, removeHardware,
     toggleDoor, toggleDrawer, addAnnotation, updateAnnotation, removeAnnotation, selectPart,
-    addHardwareProduct, clearFitResult, setOutlineOpen,
+    addHardwareProduct, clearFitResult, setOutlineOpen, openSketch,
   } = useStore()
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
 
@@ -134,7 +135,30 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
             <div className="field-note">当前共 <strong>{cabinet.panels.length}</strong> 块板件、<strong>{cabinet.hardware.length}</strong> 个五金 / 猫具组件。（整柜的层板/抽屉等自动参数不适用于自由拼装区）</div>
           </Section>
         )}
-        {!isFree && (
+        {!isFree && cabinet.sketch && (() => {
+          const stats = sketchStats(cabinet)
+          return (
+            <Section title="自由画柜 · 草图分区">
+              <div className="field name-field"><span>名称</span><input value={cabinet.name} onChange={(e) => updateCabinet(cabinet.id, { name: e.target.value })} /></div>
+              <div className="field-note" data-sketch-summary>
+                由「自由画柜」画线生成：<strong>{stats?.cells ?? 0}</strong> 个分区
+                {stats?.hanging ? ` · 挂衣区 ${stats.hanging}` : ''}
+                {stats?.niche ? ` · 展示格 ${stats.niche}` : ''}
+                {stats?.shelves ? ` · 层板格 ${stats.shelves}` : ''}
+                {stats?.shoe ? ` · 鞋架 ${stats.shoe}` : ''}
+                ；门板 <strong>{stats?.doors ?? 0}</strong> 扇 · 抽屉 <strong>{stats?.drawers ?? 0}</strong> 个 · 板件 <strong>{stats?.panels ?? 0}</strong> 块 · 五金 <strong>{stats?.hardware ?? 0}</strong> 件。
+              </div>
+              <div className="field-note">板件 / 门板 / 抽屉 / 挂衣杆 / 灯带全部由草图分区自动生成，尺寸重算时原样保留；想改布局（挪分隔线、换功能）请回到画柜编辑器。</div>
+              <div className="button-row">
+                <button className="btn outline small full" data-reedit-sketch onClick={() => openSketch(cabinet.id)}><PenLine size={13} /> 重新进入画柜编辑（改线 / 换功能）</button>
+              </div>
+              <div className="button-row">
+                <button className="btn ghost small full" data-open-sketch-new onClick={() => openSketch(null)}><PenLine size={13} /> 另画一个新柜子</button>
+              </div>
+            </Section>
+          )
+        })()}
+        {!isFree && !cabinet.sketch && (
         <Section title="柜体基本参数">
           <div className="field name-field"><span>名称</span><input value={cabinet.name} onChange={(e) => updateCabinet(cabinet.id, { name: e.target.value })} /></div>
           <label className="field"><span>柜体类型</span><select value={cabinet.shape} onChange={(e) => updateCabinet(cabinet.id, { shape: e.target.value as Cabinet['shape'], outline: [], contour: undefined })}>
@@ -179,7 +203,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
           </div>
         </Section>
 
-        {!isFree && (<Section title="板材与结构" defaultOpen={false}>
+        {!isFree && !cabinet.sketch && (<Section title="板材与结构" defaultOpen={false}>
           <div className="field-grid">
             <NumberField label="板厚 T" value={cabinet.boardThickness} min={3} onChange={(v) => updateCabinet(cabinet.id, { boardThickness: v })} />
             <NumberField label="背板厚" value={cabinet.backThickness} min={3} onChange={(v) => updateCabinet(cabinet.id, { backThickness: v })} />
@@ -203,7 +227,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
           )}
         </Section>)}
 
-        {!isFree && (<Section title="异形参数" defaultOpen={false}>
+        {!isFree && !cabinet.sketch && (<Section title="异形参数" defaultOpen={false}>
           <div className="button-row">
             <button className="btn outline small full" data-open-outline-from-panel onClick={() => setOutlineOpen(true)}><Plus size={13} /> 打开异形轮廓编辑器（自由绘制 / 拖动节点 / 圆弧曲线 / 网格与角度吸附）</button>
           </div>

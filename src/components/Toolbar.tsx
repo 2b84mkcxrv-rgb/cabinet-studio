@@ -1,11 +1,11 @@
 import {
   ArrowLeft, Save, Undo2, Redo2, Copy, Trash2, Move3d, Rotate3d, Ruler,
   Download, Box, Home, Eye, EyeOff, Grid3x3, MessageSquarePlus,
-  MousePointer2, DoorOpen, Scissors, LayoutGrid, Factory, Pentagon,
+  MousePointer2, DoorOpen, Scissors, LayoutGrid, Factory, Pentagon, PenLine,
 } from 'lucide-react'
 import { deleteCurrentTarget, useStore } from '../store/useStore'
 
-export function Toolbar({ onExport, onHome, onProduction, onOutline }: { onExport: () => void; onHome: () => void; onProduction?: () => void; onOutline?: () => void }) {
+export function Toolbar({ onExport, onHome, onProduction, onOutline, onSketch }: { onExport: () => void; onHome: () => void; onProduction?: () => void; onOutline?: () => void; onSketch?: () => void }) {
   const project = useStore((s) => s.project)
   const saving = useStore((s) => s.saving)
   const tool = useStore((s) => s.tool)
@@ -63,6 +63,7 @@ export function Toolbar({ onExport, onHome, onProduction, onOutline }: { onExpor
       </div>
       <div className="toolbar-right">
         <span className="desktop-hint"><Grid3x3 size={14} /> 网格捕捉 {project?.settings.snap ?? 5}mm</span>
+        {onSketch && <button className="btn primary-outline" data-open-sketch onClick={onSketch} title="自由画柜：像画画一样在格子里划线分区，自动识别门板/抽屉/挂衣区并直接生成柜体与效果图"><PenLine size={16} /> 自由画柜</button>}
         {onProduction && <button className="btn" data-open-production onClick={onProduction} title="专业生产中心：板件开料 / 封边 / 孔位 / 板材排版 / 加工图"><Factory size={16} /> 生产中心</button>}
         {onOutline && <button className="btn" data-open-outline onClick={onOutline} title="异形轮廓编辑器：凹形 / 斜角 / 梯形 / 弧形 / 斜顶 / 多边形 / 自由绘制"><Pentagon size={16} /> 异形轮廓</button>}
         <button className="btn primary" onClick={onExport}><Download size={16} /> 导出</button>

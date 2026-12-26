@@ -414,6 +414,41 @@ export interface CabinetRule {
   toeKick: boolean
 }
 
+/* ===================== 自由画柜（画线成柜） ===================== */
+
+/** 分区功能：auto=自动识别；door=平开门；doubleDoor=对开门；drawer=抽屉；hanging=挂衣区；shelf=层板格；niche=展示格（灯带）；shoe=鞋架；open=开放格 */
+export type SketchModule = 'auto' | 'door' | 'doubleDoor' | 'drawer' | 'hanging' | 'shelf' | 'niche' | 'shoe' | 'open'
+
+/**
+ * 一笔分区线（世界坐标 mm，X 向右、Y 向上，原点在柜体左下角）：
+ * dir='h' 表示水平线 y=pos，贯穿 x∈[a,b]；dir='v' 表示竖直线 x=pos，贯穿 y∈[a,b]。
+ * 每条线在绘制时自动撑满所在分区；后续在区间内继续细分时，同一条线可同时切分多个子格。
+ */
+export interface SketchLine {
+  id: string
+  dir: 'h' | 'v'
+  pos: number
+  a: number
+  b: number
+}
+
+/** 自由画柜草图：外框尺寸 + 分区线 + 用户手动指定的分区功能 + 材质与板厚 */
+export interface SketchLayout {
+  width: number
+  height: number
+  depth: number
+  lines: SketchLine[]
+  /** 按分区几何 key 记录用户手动指定的功能（覆盖自动识别） */
+  overrides?: Record<string, SketchModule>
+  boardThickness?: number
+  doorThickness?: number
+  doorGap?: number
+  /** 柜体（板材）材质 */
+  materialId?: string
+  /** 门板 / 抽屉面板材质 */
+  doorMaterialId?: string
+}
+
 export interface Cabinet {
   id: string
   name: string
@@ -458,6 +493,8 @@ export interface Cabinet {
    * 全局只创建一个，作为「像画画一样用板件自己拼」的容器。
    */
   freeform?: boolean
+  /** 自由画柜草图：存在时柜体的板件/门板/抽屉完全由草图生成，重算时原样保留，可在「自由画柜」里重新编辑 */
+  sketch?: SketchLayout
 }
 
 export interface ProjectSettings {

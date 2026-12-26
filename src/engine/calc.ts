@@ -162,6 +162,19 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
       removedIds: cabinet.removedIds ?? [],
     }
   }
+  // 自由画柜生成的柜体：板件/门板/抽屉/五金全部由草图引擎产出，重算时原样保留（布局改动请回到「自由画柜」编辑）
+  if (cabinet.sketch) {
+    return {
+      ...cabinet,
+      outline: cabinet.outline?.length ? cabinet.outline : shapeOutline('oneLine', cabinet.width, cabinet.depth),
+      panels: cabinet.panels,
+      doors: cabinet.doors,
+      drawers: cabinet.drawers,
+      hardware: cabinet.hardware,
+      annotations: cabinet.annotations ?? [],
+      removedIds: cabinet.removedIds ?? [],
+    }
+  }
   const rule = getRule(cabinet.ruleId)
   const W = cabinet.width
   const H = cabinet.height

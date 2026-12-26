@@ -3,7 +3,7 @@ import {
   Bath, BookOpen, Boxes, CookingPot, Droplets, Footprints, Gem, LayoutPanelTop,
   Pentagon, PenTool, Refrigerator, Shirt, Sparkles, Sun, Tv, TrendingUp, Wine, Box,
   FolderOpen, FilePlus2, Upload, Trash2, Copy, Pencil, ShieldCheck, HardDrive, Languages,
-  Cat, Castle, Grip, Layers,
+  Cat, Castle, Grip, Layers, PenLine,
 } from 'lucide-react'
 import { CATALOG } from '../data/catalog'
 import { useStore } from '../store/useStore'
@@ -32,6 +32,11 @@ export function Home() {
     reader.readAsText(file)
   }
 
+  const startSketch = () => {
+    newProject('自由画柜衣柜')
+    setTimeout(() => useStore.getState().openSketch(), 0)
+  }
+
   const startWith = (name: string, category: string) => {
     newProject(name)
     setTimeout(() => useStore.getState().addCabinet(CATALOG.find((c) => c.category === category) ?? CATALOG[0]), 0)
@@ -58,9 +63,10 @@ export function Home() {
         <div className="hero-copy">
           <div className="eyebrow">本地运行 · 无需注册 · 免费使用</div>
           <h1>把脑海中的柜子<br /><em>变成可以施工的图纸</em></h1>
-          <p>衣柜、L 型厨房、异形柜，以及猫爬架、猫城堡和通天立柱金属衣柜。真实板件与五金结构、2D/3D 实时同步、尺寸自动计算，工程保存在你自己的浏览器里。</p>
+          <p>衣柜、L 型厨房、异形柜，以及猫爬架、猫城堡和通天立柱金属衣柜。真实板件与五金结构、2D/3D 实时同步、尺寸自动计算；也可以「自由画柜」——像画画一样在格子里划线分区，自动变出带门板、抽屉、挂衣区和灯带的衣柜效果图与可生产柜体。</p>
           <div className="hero-actions">
             <button className="btn primary large" onClick={() => newProject()}><FilePlus2 size={18} /> 开始设计</button>
+            <button className="btn outline large sketch-cta" data-home-sketch onClick={startSketch}><PenLine size={18} /> 自由画柜</button>
             <button className="btn outline large" onClick={() => fileRef.current?.click()}><FolderOpen size={18} /> 打开工程</button>
           </div>
           <div className="hero-stats">

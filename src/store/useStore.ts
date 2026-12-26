@@ -5,6 +5,7 @@ import type {
 import { DEFAULT_MATERIALS } from '../data/materials'
 import { createDefaultProductionSettings, normalizeProductionSettings } from '../data/production'
 import { calculateCabinet } from '../engine/calc'
+import { sketchView } from '../engine/sketch'
 import { applyCutJobs, buildWorldCutJobs } from '../engine/cut'
 import type { CutJob, CutSpec } from '../engine/cut'
 import { createFreeBoard, createManualBoard } from '../engine/edit'
@@ -52,6 +53,14 @@ interface StudioState {
   /** 异形轮廓编辑器是否打开 */
   outlineOpen: boolean
   setOutlineOpen: (open: boolean) => void
+  /** 自由画柜（画线成柜）工作台是否打开 */
+  sketchOpen: boolean
+  /** 正在重新编辑的画柜柜体 id；为空表示新建画柜 */
+  sketchCabinetId: string | null
+  openSketch: (cabinetId?: string | null) => void
+  closeSketch: () => void
+  /** 提交画柜结果：同 id 替换旧柜体，否则追加；选中新柜体并回到 3D 视图 */
+  commitSketch: (cabinet: Cabinet) => void
   /** 选择目标：part=点击选部件，whole=点击选整个柜体（改色/删除/切割等作用于整柜） */
   selectScope: SelectScope
   /** 加板工具添加的板件类型 */
@@ -269,6 +278,8 @@ export const useStore = create<StudioState>((set, get) => ({
   toast: null,
   deleteOpen: false,
   outlineOpen: false,
+  sketchOpen: false,
+  sketchCabinetId: null,
   selectScope: 'part',
   addKind: 'shelf',
   fitResult: null,
@@ -438,6 +449,23 @@ export const useStore = create<StudioState>((set, get) => ({
   },
   closeDeleteDialog: () => set({ deleteOpen: false }),
   setOutlineOpen: (open) => set({ outlineOpen: open }),
+  openSketch: (cabinetId = null) => {
+    if (!get().project) get().newProject('自由画柜')
+    set({ sketchOpen: true, sketchCabinetId: cabinetId ?? null })
+  },
+  closeSketch: () => set({ sketchOpen: false, sketchCabinetId: null }),
+  commitSketch: (cabinet) => {
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.some((c) => c.id === cabinet.id)
+        ? p.cabinets.map((c) => (c.id === cabinet.id ? cabinet : c))
+        : [...p.cabinets, cabinet],
+    }), { recalc: false })
+    const count = cabinet.sketch ? sketchView(cabinet.sketch).length : 0
+    set({ sketchOpen: false, sketchCabinetId: null, selectedCabinetId: cabinet.id, selection: null, view: '3d' })
+    get().showToast(`已生成「${cabinet.name}」：${count} 个分区 · ${cabinet.doors.length} 扇门板 · ${cabinet.drawers.length} 个抽屉 · ${cabinet.panels.length} 块板件`)
+    setTimeout(() => get().showToast(null), 3600)
+  },
   removeItems: (cabinetId, items) => {
     if (!items.length) return
     const parts = new Set(items.filter((i) => i.kind === 'panel').map((i) => i.id))

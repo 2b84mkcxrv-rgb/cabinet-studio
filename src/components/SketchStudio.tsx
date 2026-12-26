@@ -1,0 +1,522 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  PenLine, Eraser, Hand, Undo2, Redo2, Sparkles, Trash2, Maximize, Tags, Check, X, Plus, Minus, PenTool, Ruler,
+} from 'lucide-react'
+import type { SketchLayout, SketchLine, SketchModule, Vec3 } from '../types'
+import {
+  SKETCH_MODULE_LABELS, SKETCH_MODULE_OPTIONS, buildSketchCabinet, cloneSketchLayout, createSketchLayout, exampleSketchLayout,
+  findCellAt, lineAt, pruneLines, pruneOverrides, removeLine, sketchView, tryStroke,
+} from '../engine/sketch'
+import type { StrokeResult } from '../engine/sketch'
+import { uid } from '../data/factory'
+import { useStore } from '../store/useStore'
+import {
+  SKETCH_MARGIN, RenderDefs, RenderLayer, SketchDefs, SketchLayer, boxOf, sx, sy,
+} from './SketchViews'
+
+type Stage = 'sketch' | 'render'
+type Tool = 'pen' | 'erase' | 'pan'
+interface View { x: number; y: number; w: number; h: number }
+
+interface DrawDrag { mode: 'draw'; id: number; sx: number; sy: number; x0: number; y0: number; x1: number; y1: number; moved: boolean }
+interface PanDrag { mode: 'pan'; id: number; sx: number; sy: number; startUser: [number, number]; startView: View; moved: boolean }
+type Drag = DrawDrag | PanDrag
+
+const clampN = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+const fitViewOf = (w: number, h: number): View => ({ x: 0, y: 0, w: w + SKETCH_MARGIN * 2, h: h + SKETCH_MARGIN * 2 })
+
+const SIZE_PRESETS: Array<{ w: number; h: number; d: number; label: string }> = [
+  { w: 1800, h: 2400, d: 600, label: '1800×2400' },
+  { w: 2400, h: 2400, d: 600, label: '2400×2400' },
+  { w: 1200, h: 2400, d: 600, label: '1200×2400' },
+  { w: 2700, h: 2400, d: 600, label: '2700×2400' },
+]
+
+export function SketchStudio({ onClose }: { onClose: () => void }) {
+  const closeSketch = useStore((s) => s.closeSketch)
+  const commitSketch = useStore((s) => s.commitSketch)
+
+  const [initial] = useState<SketchLayout>(() => {
+    const s = useStore.getState()
+    const ex = s.project?.cabinets.find((c) => c.id === s.sketchCabinetId && c.sketch)
+    return ex?.sketch ? cloneSketchLayout(ex.sketch) : createSketchLayout()
+  })
+  const editingExisting = useMemo(() => {
+    const s = useStore.getState()
+    return !!s.project?.cabinets.some((c) => c.id === s.sketchCabinetId && c.sketch)
+  }, [])
+
+  const [doc, setDoc] = useState<SketchLayout>(() => ({ ...initial, overrides: { ...(initial.overrides ?? {}) } }))
+  const [past, setPast] = useState<SketchLayout[]>([])
+  const [future, setFuture] = useState<SketchLayout[]>([])
+  const [stage, setStage] = useState<Stage>('sketch')
+  const [tool, setTool] = useState<Tool>('pen')
+  const [snapStep, setSnapStep] = useState(10)
+  const [showHints, setShowHints] = useState(true)
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
+  const [preview, setPreview] = useState<StrokeResult | null>(null)
+  const [msg, setMsg] = useState('')
+  const [sizeOpen, setSizeOpen] = useState(false)
+  const [sizeDraft, setSizeDraft] = useState({ w: initial.width, h: initial.height, d: initial.depth })
+
+  const W = doc.width
+  const H = doc.height
+  const D = doc.depth
+  const [view, setView] = useState<View>(() => fitViewOf(W, H))
+
+  const svgRef = useRef<SVGSVGElement>(null)
+  const dragRef = useRef<Drag | null>(null)
+  const msgTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+
+  const cells = useMemo(() => sketchView(doc), [doc])
+  const selectedCell = selectedKey ? cells.find((c) => c.key === selectedKey) ?? null : null
+
+  const flash = useCallback((text: string) => {
+    setMsg(text)
+    clearTimeout(msgTimer.current)
+    msgTimer.current = setTimeout(() => setMsg(''), 3400)
+  }, [])
+  useEffect(() => () => clearTimeout(msgTimer.current), [])
+
+  const push = useCallback((next: SketchLayout) => {
+    setPast((p) => [...p.slice(-39), cloneSketchLayout(doc)])
+    setFuture([])
+    setDoc({ ...next, overrides: { ...(next.overrides ?? {}) } })
+    setPreview(null)
+  }, [doc])
+
+  const undo = useCallback(() => {
+    setPast((p) => {
+      if (!p.length) return p
+      const prev = p[p.length - 1]
+      setFuture((f) => [cloneSketchLayout(doc), ...f].slice(0, 40))
+      setDoc({ ...prev, overrides: { ...(prev.overrides ?? {}) } })
+      setSelectedKey(null)
+      setPreview(null)
+      return p.slice(0, -1)
+    })
+  }, [doc])
+
+  const redo = useCallback(() => {
+    setFuture((f) => {
+      if (!f.length) return f
+      const next = f[0]
+      setPast((p) => [...p.slice(-39), cloneSketchLayout(doc)])
+      setDoc({ ...next, overrides: { ...(next.overrides ?? {}) } })
+      setSelectedKey(null)
+      setPreview(null)
+      return f.slice(1)
+    })
+  }, [doc])
+
+  const resetFit = useCallback((w: number, h: number) => setView(fitViewOf(w, h)), [])
+
+  /* ----------------------- 坐标换算 ----------------------- */
+
+  const userPoint = useCallback((clientX: number, clientY: number): [number, number] => {
+    const svg = svgRef.current
+    if (!svg) return [0, 0]
+    const ctm = svg.getScreenCTM()
+    if (!ctm) return [0, 0]
+    const pt = svg.createSVGPoint()
+    pt.x = clientX
+    pt.y = clientY
+    const p = pt.matrixTransform(ctm.inverse())
+    return [p.x, p.y]
+  }, [])
+
+  const worldPoint = useCallback((clientX: number, clientY: number): [number, number] => {
+    const [ux, uy] = userPoint(clientX, clientY)
+    return [ux - SKETCH_MARGIN, SKETCH_MARGIN + H - uy]
+  }, [H, userPoint])
+
+  const zoomAt = useCallback((clientX: number, clientY: number, factor: number) => {
+    setView((v) => {
+      const [ux, uy] = userPoint(clientX, clientY)
+      const nw = clampN(v.w * factor, W * 0.3, W * 2.8)
+      const k = nw / v.w
+      return { x: ux - (ux - v.x) * k, y: uy - (uy - v.y) * k, w: nw, h: v.h * k }
+    })
+  }, [W, userPoint])
+
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      zoomAt(e.clientX, e.clientY, e.deltaY > 0 ? 1.12 : 1 / 1.12)
+    }
+    svg.addEventListener('wheel', onWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', onWheel)
+  }, [zoomAt])
+
+  /* ----------------------- 绘制交互 ----------------------- */
+
+  const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (e.button === 2) return
+    const svg = svgRef.current
+    if (!svg) return
+    const [wx, wy] = worldPoint(e.clientX, e.clientY)
+    const startPan = () => {
+      const u = userPoint(e.clientX, e.clientY)
+      dragRef.current = { mode: 'pan', id: e.pointerId, sx: e.clientX, sy: e.clientY, startUser: u, startView: view, moved: false }
+      svg.setPointerCapture?.(e.pointerId)
+    }
+    if (stage === 'render') {
+      // 效果图舞台：单击选格换功能；按住拖动则平移画布
+      startPan()
+      return
+    }
+    if (tool === 'pan' || e.button === 1) { startPan(); return }
+    if (tool === 'erase') {
+      const hit = lineAt(W, H, doc.lines, wx, wy)
+      if (!hit) { flash('点一下想擦掉的白色墙线（分隔线）即可删除'); return }
+      const res = removeLine(W, H, doc.lines, hit.id)
+      const nextOverrides = pruneOverrides(doc.overrides, W, H, res.lines)
+      push({ ...doc, lines: res.lines, overrides: nextOverrides })
+      setSelectedKey(null)
+      flash('已擦除这条分隔线，相邻分区自动合并（可撤销）')
+      return
+    }
+    dragRef.current = { mode: 'draw', id: e.pointerId, sx: e.clientX, sy: e.clientY, x0: wx, y0: wy, x1: wx, y1: wy, moved: false }
+    setPreview(null)
+    svg.setPointerCapture?.(e.pointerId)
+  }
+
+  const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = dragRef.current
+    if (!d || d.id !== e.pointerId) return
+    if (d.mode === 'pan') {
+      if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6) d.moved = true
+      if (!d.moved) return
+      const [ux, uy] = userPoint(e.clientX, e.clientY)
+      setView({ ...d.startView, x: d.startView.x - (ux - d.startUser[0]), y: d.startView.y - (uy - d.startUser[1]) })
+      return
+    }
+    const [wx, wy] = worldPoint(e.clientX, e.clientY)
+    d.x1 = wx
+    d.y1 = wy
+    if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6) d.moved = true
+    if (!d.moved) return
+    const res = tryStroke(W, H, doc.lines, { x0: d.x0, y0: d.y0, x1: wx, y1: wy }, { step: snapStep })
+    setPreview(res)
+  }
+
+  const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    const d = dragRef.current
+    dragRef.current = null
+    if (!d || d.id !== e.pointerId) return
+    if (d.mode === 'pan') {
+      // 效果图舞台里没有拖动 → 当作点击选格
+      if (!d.moved && stage === 'render') {
+        const [wx, wy] = worldPoint(e.clientX, e.clientY)
+        const cell = findCellAt(cells, wx, wy)
+        setSelectedKey(cell ? cell.key : null)
+      }
+      return
+    }
+    if (!d.moved) {
+      // 单击（没拖动）→ 选格
+      const [wx, wy] = worldPoint(e.clientX, e.clientY)
+      const cell = findCellAt(cells, wx, wy)
+      setSelectedKey(cell ? cell.key : null)
+      setPreview(null)
+      return
+    }
+    const res = tryStroke(W, H, doc.lines, { x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 }, { step: snapStep })
+    setPreview(null)
+    if (res.ok && res.line) {
+      const nextLines = [...doc.lines, res.line]
+      const nextOverrides = pruneOverrides(doc.overrides, W, H, nextLines)
+      push({ ...doc, lines: nextLines, overrides: nextOverrides })
+      setSelectedKey(null)
+      return
+    }
+    flash(res.reason ?? '这一笔没能切开格子，换个位置再试试')
+  }
+
+  /* ----------------------- 功能 / 工具栏动作 ----------------------- */
+
+  const setModule = (m: SketchModule) => {
+    if (!selectedCell) return
+    const nextOverrides = { ...(doc.overrides ?? {}) }
+    if (m === 'auto') delete nextOverrides[selectedCell.key]
+    else nextOverrides[selectedCell.key] = m
+    push({ ...doc, overrides: nextOverrides })
+  }
+
+  const switchStage = (s: Stage) => {
+    setStage(s)
+    setPreview(null)
+    if (s === 'sketch') setTool((t) => (t === 'pan' ? 'pen' : t))
+  }
+
+  const pickTool = (t: Tool) => {
+    setTool(t)
+    if (t !== 'pan' && stage === 'render') setStage('sketch')
+  }
+
+  const loadExample = () => {
+    push(exampleSketchLayout())
+    setSelectedKey(null)
+    resetFit(1800, 2400)
+    flash('已载入经典衣柜示例：切到「效果图」看成品，或继续在格子里划线 / 点格子改功能')
+  }
+
+  const clearLines = () => {
+    if (!doc.lines.length) { flash('当前还没有分隔线'); return }
+    push({ ...doc, lines: [], overrides: {} })
+    setSelectedKey(null)
+    flash('已清空全部分隔线（可撤销）')
+  }
+
+  const openSize = () => {
+    setSizeDraft({ w: doc.width, h: doc.height, d: doc.depth })
+    setSizeOpen(true)
+  }
+
+  const applySize = (preset?: { w: number; h: number; d: number }) => {
+    const src = preset ?? { w: Number(sizeDraft.w), h: Number(sizeDraft.h), d: Number(sizeDraft.d) }
+    const w = clampN(Math.round(Number.isFinite(src.w) && src.w > 0 ? src.w : doc.width), 300, 6000)
+    const h = clampN(Math.round(Number.isFinite(src.h) && src.h > 0 ? src.h : doc.height), 300, 6000)
+    const d = clampN(Math.round(Number.isFinite(src.d) && src.d > 0 ? src.d : doc.depth), 200, 1000)
+    const lines = pruneLines(w, h, doc.lines)
+    const overrides = pruneOverrides(doc.overrides, w, h, lines)
+    const dropped = doc.lines.length - lines.length
+    push({ ...doc, width: w, height: h, depth: d, lines, overrides })
+    resetFit(w, h)
+    setSelectedKey(null)
+    setSizeOpen(false)
+    flash(`整柜尺寸：${w} × ${h} × ${d} mm${dropped > 0 ? `（有 ${dropped} 条线超出新尺寸被清理，可撤销）` : ''}`)
+  }
+
+  const commit = () => {
+    const s = useStore.getState()
+    const ex = s.project?.cabinets.find((c) => c.id === s.sketchCabinetId && c.sketch)
+    const id = ex?.id ?? uid()
+    const others = (s.project?.cabinets ?? []).filter((c) => c.id !== ex?.id && !c.freeform)
+    const maxRight = others.reduce((m, c) => Math.max(m, c.position[0] + c.width), -Infinity)
+    const position: Vec3 = ex ? ex.position : (others.length ? [maxRight + 100, 0, 0] : [0, 0, 0])
+    const cab = buildSketchCabinet({ ...doc, overrides: { ...(doc.overrides ?? {}) } }, {
+      id,
+      name: ex?.name ?? (doc.lines.length ? '自由画柜衣柜' : '自由画柜'),
+      position,
+    })
+    commitSketch(cab)
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return
+      if (e.key === 'Escape') {
+        if (sizeOpen) { setSizeOpen(false); return }
+        if (selectedKey) { setSelectedKey(null); return }
+        closeSketch()
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault()
+        if (e.shiftKey) redo(); else undo()
+      }
+      if (!e.ctrlKey && !e.metaKey) {
+        if (e.key === 'b' || e.key === 'p') pickTool('pen')
+        if (e.key === 'e') pickTool('erase')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  })
+
+  /* ----------------------- 提示文案 ----------------------- */
+
+  const hintText = stage === 'render'
+    ? '效果图预览：点击任意分区可更换功能（门板 / 抽屉 / 挂衣区 / 展示格…）；切回「线稿」继续画线'
+    : tool === 'erase'
+      ? '擦除：点一下白色分隔线即可删除，相邻分区自动合并'
+      : tool === 'pan'
+        ? '平移：按住画布拖动；滚轮可缩放；点「适应画布」回到全景'
+        : '在格子里按住拖一小段（横或竖），松手自动撑满整个格子并对齐隔壁；单击格子可手动指定功能'
+
+  const stageName = editingExisting ? `正在编辑草图 · ${W}×${H}×${D}` : `新画柜 · ${W}×${H}×${D}`
+
+  return (
+    <div className="sk-backdrop" data-sketch-studio>
+      <div className="sk-modal" role="dialog" aria-label="自由画柜">
+        <div className="sk-top">
+          <div className="sk-brand">
+            <span className="sk-brand-icon"><PenLine size={18} /></span>
+            <div className="sk-brand-text"><strong>自由画柜</strong><em>{stageName}</em></div>
+          </div>
+          <div className="sk-tools">
+            <button type="button" className={`sk-tool ${tool === 'pen' && stage === 'sketch' ? 'active' : ''}`} data-sketch-tool="pen" onClick={() => pickTool('pen')} title="画笔：在格子里划横线/竖线，自动贯穿分区">
+              <PenLine size={16} /><span>画线</span>
+            </button>
+            <button type="button" className={`sk-tool ${tool === 'erase' && stage === 'sketch' ? 'active' : ''}`} data-sketch-tool="erase" onClick={() => pickTool('erase')} title="擦除：点分隔线删除">
+              <Eraser size={16} /><span>擦除</span>
+            </button>
+            <button type="button" className={`sk-tool ${tool === 'pan' ? 'active' : ''}`} data-sketch-tool="pan" onClick={() => pickTool('pan')} title="平移画布（也可按住鼠标中键）">
+              <Hand size={16} /><span>平移</span>
+            </button>
+            <div className="sk-sep" />
+            <button type="button" className="sk-tool" data-sketch-undo onClick={undo} disabled={!past.length} title="撤销 (Ctrl+Z)">
+              <Undo2 size={16} /><span>撤销</span>
+            </button>
+            <button type="button" className="sk-tool" data-sketch-redo onClick={redo} disabled={!future.length} title="恢复 (Ctrl+Shift+Z)">
+              <Redo2 size={16} /><span>恢复</span>
+            </button>
+            <div className="sk-sep" />
+            <button type="button" className="sk-tool" data-load-example onClick={loadExample} title="载入一套画好的经典衣柜示例">
+              <Sparkles size={16} /><span>示例</span>
+            </button>
+            <button type="button" className="sk-tool" data-clear-sketch onClick={clearLines} title="清空全部分隔线">
+              <Trash2 size={16} /><span>清空</span>
+            </button>
+            <div className="sk-sep" />
+            <button type="button" className="sk-tool" data-open-size onClick={openSize} title="设置整柜宽 / 高 / 深">
+              <Ruler size={16} /><span>整柜尺寸</span>
+            </button>
+            <label className="sk-select" title="板件厚度（白色分隔线的厚度）">
+              <span>板厚</span>
+              <select data-sketch-thickness value={doc.boardThickness ?? 18} onChange={(e) => push({ ...doc, boardThickness: Number(e.target.value) })}>
+                {[18, 25, 30].map((t) => <option key={t} value={t}>{t}mm</option>)}
+              </select>
+            </label>
+            <label className="sk-select" title="网格吸附步长">
+              <span>吸附</span>
+              <select data-sketch-snap value={snapStep} onChange={(e) => setSnapStep(Number(e.target.value))}>
+                {[10, 20, 50].map((t) => <option key={t} value={t}>{t}mm</option>)}
+              </select>
+            </label>
+            <button type="button" className={`sk-tool ${showHints ? 'active' : ''}`} data-toggle-hints onClick={() => setShowHints((v) => !v)} title="显示/隐藏分区功能标注">
+              <Tags size={16} /><span>标注</span>
+            </button>
+          </div>
+          <div className="sk-top-right">
+            <div className="sk-stage-switch" role="group" aria-label="线稿 / 效果图">
+              <button type="button" data-stage="sketch" className={stage === 'sketch' ? 'active' : ''} onClick={() => switchStage('sketch')}>线稿</button>
+              <button type="button" data-stage="render" className={stage === 'render' ? 'active' : ''} onClick={() => switchStage('render')}>效果图</button>
+            </div>
+            <button type="button" className="sk-commit" data-sketch-commit onClick={commit} title="把画好的分区生成真实柜体（板件/门板/抽屉/五金），进入 3D 与生产中心">
+              <Check size={16} />{editingExisting ? '更新柜体' : '生成柜体'}
+            </button>
+            <button type="button" className="sk-close" data-close-sketch-editor onClick={onClose} aria-label="关闭自由画柜" title="关闭（不保存本次草图修改）">
+              <X size={18} />
+            </button>
+          </div>
+        </div>
+
+        {sizeOpen && (
+          <div className="sk-size-pop" data-size-pop>
+            <div className="sk-size-title"><Ruler size={14} /> 整柜外框尺寸（mm）</div>
+            <div className="sk-size-grid">
+              <label><span>宽 W</span><input type="number" data-size-w value={sizeDraft.w} min={300} max={6000} step={10} onChange={(e) => setSizeDraft((s) => ({ ...s, w: Number(e.target.value) }))} /></label>
+              <label><span>高 H</span><input type="number" data-size-h value={sizeDraft.h} min={300} max={6000} step={10} onChange={(e) => setSizeDraft((s) => ({ ...s, h: Number(e.target.value) }))} /></label>
+              <label><span>深 D</span><input type="number" data-size-d value={sizeDraft.d} min={200} max={1000} step={10} onChange={(e) => setSizeDraft((s) => ({ ...s, d: Number(e.target.value) }))} /></label>
+            </div>
+            <div className="sk-size-presets">
+              {SIZE_PRESETS.map((p) => (
+                <button key={p.label} type="button" data-size-preset={p.label} onClick={() => applySize(p)}>{p.label}</button>
+              ))}
+            </div>
+            <div className="sk-size-actions">
+              <button type="button" className="btn ghost small" onClick={() => setSizeOpen(false)}>取消</button>
+              <button type="button" className="btn primary small" data-apply-size onClick={() => applySize()}>应用尺寸</button>
+            </div>
+            <div className="sk-size-tip">改尺寸后，超出范围或失效的分隔线会自动清理，可撤销恢复。</div>
+          </div>
+        )}
+
+        <div className="sk-body">
+          <div className={`sk-stage ${stage}`} data-sketch-canvas>
+            <svg
+              ref={svgRef}
+              className="sk-svg"
+              data-sketch-svg
+              data-sketch-stage={stage}
+              data-tool={tool}
+              viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`}
+              preserveAspectRatio="xMidYMid meet"
+              onPointerDown={onPointerDown}
+              onPointerMove={onPointerMove}
+              onPointerUp={onPointerUp}
+              onPointerCancel={onPointerUp}
+              onContextMenu={(e) => e.preventDefault()}
+            >
+              {stage === 'sketch' ? <SketchDefs H={H} /> : <RenderDefs />}
+              {stage === 'sketch'
+                ? <SketchLayer doc={doc} cells={cells} selectedKey={selectedKey} showHints={showHints} />
+                : <RenderLayer doc={doc} cells={cells} selectedKey={selectedKey} />}
+              {stage === 'sketch' && preview?.ok && preview.line && preview.parts && (() => {
+                const l = preview.line
+                const wall = Math.max(30, doc.boardThickness ?? 18)
+                const b = l.dir === 'h'
+                  ? { x: sx(l.a), y: sy(l.pos, H) - wall / 2, w: l.b - l.a, h: wall }
+                  : { x: sx(l.pos) - wall / 2, y: sy(l.b, H), w: wall, h: l.b - l.a }
+                const label = l.dir === 'h'
+                  ? `上 ${Math.round(preview.parts[0])} · 下 ${Math.round(preview.parts[1])}`
+                  : `左 ${Math.round(preview.parts[0])} · 右 ${Math.round(preview.parts[1])}`
+                const chipW = Array.from(label).length * 20 + 40
+                const ccx = l.dir === 'h' ? sx((l.a + l.b) / 2) : sx(l.pos) + 34
+                const ccy = l.dir === 'h' ? sy(l.pos, H) - 34 : sy((l.a + l.b) / 2, H)
+                const maxX = sx(W) - chipW, minX = sx(0)
+                const chipX = clampN(ccx - chipW / 2, minX, Math.max(minX, maxX))
+                return (
+                  <g data-sketch-preview pointerEvents="none">
+                    <rect x={b.x} y={b.y} width={Math.max(2, b.w)} height={Math.max(2, b.h)} fill="#ffffff" opacity={0.85} />
+                    <rect x={b.x} y={b.y} width={Math.max(2, b.w)} height={Math.max(2, b.h)} fill="none" stroke="#ff9a1f" strokeWidth={4.5} strokeDasharray="16 10" />
+                    <g transform={`translate(${chipX} ${ccy - 62})`}>
+                      <rect width={chipW} height={50} rx={12} fill="#1b1611" opacity={0.93} />
+                      <text x={chipW / 2} y={34} textAnchor="middle" fontSize={31} fill="#ffd791" fontWeight={600} style={{ fontFamily: 'inherit' }}>{label}</text>
+                    </g>
+                  </g>
+                )
+              })()}
+              {stage === 'sketch' && selectedCell && (() => {
+                const r = boxOf(selectedCell, H)
+                return <circle cx={r.x + r.w - 26} cy={r.y + r.h - 26} r={9} fill="#ffb43c" pointerEvents="none" />
+              })()}
+            </svg>
+
+            <div className="sk-hint" data-sketch-hint>{hintText}</div>
+            {msg && <div className="sk-msg" data-sketch-message role="status">{msg}</div>}
+
+            {selectedCell && (
+              <div className="sk-palette" data-cell-palette>
+                <div className="sk-palette-head">
+                  <div>
+                    <strong>{Math.round(selectedCell.w)} × {Math.round(selectedCell.h)} mm</strong>
+                    <span>自动识别：{SKETCH_MODULE_LABELS[selectedCell.auto]}{selectedCell.manual ? ` · 手动指定：${SKETCH_MODULE_LABELS[selectedCell.module]}` : ''}</span>
+                  </div>
+                  <button type="button" className="sk-x" data-palette-close onClick={() => setSelectedKey(null)} aria-label="收起功能面板"><X size={15} /></button>
+                </div>
+                <div className="sk-palette-opts">
+                  {SKETCH_MODULE_OPTIONS.map((m) => {
+                    const active = (selectedCell.manual ? selectedCell.module : 'auto') === m
+                    return (
+                      <button key={m} type="button" data-set-module={m} className={active ? 'active' : ''} onClick={() => setModule(m)} title={m === 'auto' ? `恢复自动识别（当前识别为：${SKETCH_MODULE_LABELS[selectedCell.auto]}）` : `把该分区改为：${SKETCH_MODULE_LABELS[m]}`}>
+                        {SKETCH_MODULE_LABELS[m]}{m === 'auto' ? `（${SKETCH_MODULE_LABELS[selectedCell.auto]}）` : ''}
+                      </button>
+                    )
+                  })}
+                </div>
+                <div className="sk-palette-tip">点格子即可选择；换功能后线稿与效果图同步更新</div>
+              </div>
+            )}
+
+            <div className="sk-zoom">
+              <button type="button" data-sketch-zoom-in onClick={() => { const svg = svgRef.current; if (!svg) return; const r = svg.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1 / 1.18) }} title="放大"><Plus size={15} /></button>
+              <button type="button" data-sketch-zoom-out onClick={() => { const svg = svgRef.current; if (!svg) return; const r = svg.getBoundingClientRect(); zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.18) }} title="缩小"><Minus size={15} /></button>
+              <button type="button" data-sketch-zoom-fit onClick={() => resetFit(W, H)} title="适应画布"><Maximize size={15} /></button>
+            </div>
+
+            {stage === 'sketch' && doc.lines.length === 0 && (
+              <div className="sk-empty-tip" data-sketch-empty-tip>
+                <PenTool size={15} /> 在棕色柜体里划一笔试试：横线分上下、竖线分左右；不会画可以先点顶部「示例」
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
