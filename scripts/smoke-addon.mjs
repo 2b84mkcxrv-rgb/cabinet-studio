@@ -72,7 +72,10 @@ try {
   // 单独添加猫具组件
   await page.locator('.library-tabs button').filter({ hasText: '猫具' }).click()
   await page.locator('.lib-item').filter({ hasText: '剑麻爬柱' }).last().click()
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(250)
+  // 普通/成品柜：先进入待放置，再点柜内格子放置（这里直接调用 store 在柜中心落点）
+  await page.evaluate(() => { const s = window.__store.getState(); const id = s.selectedCabinetId ?? s.project.cabinets[0].id; const c = s.project.cabinets.find((x) => x.id === id); if (c && s.penPlace?.pending) s.placePenAt(id, c.width / 2, c.height / 2) })
+  await page.waitForTimeout(350)
   if (await page.locator('.prop-section-head').filter({ hasText: '选中五金 · 剑麻爬柱' }).count() === 0) throw new Error('单独添加猫具组件失败')
   log('单独添加猫具组件成功')
 
@@ -113,7 +116,9 @@ try {
   log('金属框架参数重算成功', frameBefore, '→', frameAfter)
 
   await page.locator('.lib-item').filter({ hasText: '墙上固定托臂' }).last().click()
-  await page.waitForTimeout(200)
+  await page.waitForTimeout(250)
+  await page.evaluate(() => { const s = window.__store.getState(); const id = s.selectedCabinetId ?? s.project.cabinets[0].id; const c = s.project.cabinets.find((x) => x.id === id); if (c && s.penPlace?.pending) s.placePenAt(id, c.width / 2, c.height / 2) })
+  await page.waitForTimeout(350)
   if (await page.locator('.prop-section-head').filter({ hasText: '选中五金 · 墙上固定托臂' }).count() === 0) throw new Error('单独添加金属托臂失败')
   log('单独添加金属托臂成功')
 

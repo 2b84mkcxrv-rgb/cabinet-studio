@@ -44,6 +44,24 @@ interface PenPlaceState {
   openDir?: AddDoorOptions['openDir']
   glass?: boolean
   nameIndex?: number
+  /** 待放置（延迟创建）：还未加入 project；点击柜内格子时才真正创建并按格子适配，Esc 取消不留下部件 */
+  pending?: boolean
+  /** 待放置参数化抽屉 / 五金的型号 */
+  productId?: string
+  /** 待放置基础五金的类型 */
+  hardwareType?: Hardware['type']
+  /** 强制安装（忽略适配提示） */
+  force?: boolean
+}
+
+/** 进入「待放置」的组件规格：选组件后不立即放入柜体，点柜内空格/格子时才创建并按格适配 */
+export interface PendingPlaceSpec {
+  kind: 'door' | 'drawer' | 'pegboard' | 'hardware' | 'board'
+  openDir?: AddDoorOptions['openDir']
+  glass?: boolean
+  productId?: string
+  hardwareType?: Hardware['type']
+  force?: boolean
 }
 
 interface StudioState {
@@ -104,6 +122,8 @@ interface StudioState {
   penPlace: PenPlaceState | null
   /** 按笔触点放置组件：传入柜体局部坐标，自动找落点分块并适配尺寸 */
   placePenAt: (cabinetId: string, x: number, y: number) => boolean
+  /** 进入待放置（延迟创建）：选组件后先不放入柜体，点柜内空格/格子时才真正创建并按格子大小适配；Esc 取消不留下部件 */
+  beginPlacePending: (cabinetId: string, spec: PendingPlaceSpec) => boolean
   /** 结束笔触放置模式 */
   cancelPenPlace: () => void
 
@@ -866,6 +886,54 @@ export const useStore = create<StudioState>((set, get) => ({
     setTimeout(() => get().showToast(null), 3000)
     return boards.length
   },
+  beginPlacePending: (cabinetId, spec) => {
+    const st = get()
+    const cab = st.project?.cabinets.find((c) => c.id === cabinetId)
+    if (!cab) return false
+    if (cab.freeform) {
+      st.showToast('自由拼装区没有柜体格子：直接添加后可拖动摆放')
+      setTimeout(() => get().showToast(null), 2400)
+      return false
+    }
+    let productName = ''
+    if (spec.productId) {
+      const product = findHardwareProduct(st.project?.hardwareProducts, spec.productId)
+      if (!product) {
+        st.showToast('未找到该产品型号，请到「五金库」检查')
+        setTimeout(() => get().showToast(null), 2800)
+        return false
+      }
+      productName = product.name
+    }
+    const id = uid()
+    const pp: PenPlaceState = {
+      kind: spec.kind,
+      cabinetId,
+      id,
+      pending: true,
+      ...(spec.openDir ? { openDir: spec.openDir } : {}),
+      ...(spec.glass !== undefined ? { glass: spec.glass } : {}),
+      ...(spec.productId ? { productId: spec.productId } : {}),
+      ...(spec.hardwareType ? { hardwareType: spec.hardwareType } : {}),
+      ...(spec.force ? { force: true } : {}),
+      ...(spec.kind === 'door' ? { nameIndex: cab.doors.length + 1 } : {}),
+      ...(spec.kind === 'drawer' ? { nameIndex: cab.drawers.length + 1 } : {}),
+    }
+    const label = productName || (spec.kind === 'door' ? '门板' : spec.kind === 'drawer' ? '抽屉' : spec.kind === 'pegboard' ? '洞洞板' : spec.kind === 'board' ? '自定义板件' : '五金')
+    set({ selectedCabinetId: cabinetId, selection: null, penPlace: pp, fitResult: null })
+    const hint = spec.kind === 'door'
+      ? '点柜内的空格/格子就按格子大小自动适配放置'
+      : spec.kind === 'drawer'
+        ? '点柜内的空格/格子就按格子大小自动适配放置（内部隔板围成的格子也能识别）'
+        : spec.kind === 'pegboard'
+          ? '点柜内的空格/格子就按格子大小自动适配放置'
+          : spec.kind === 'board'
+            ? '点柜内的空格/格子就按格子宽度自动适配放置'
+            : '点柜内的空格/格子就按格子位置与大小自动适配放置'
+    st.showToast(`待放置「${label}」尚未加入柜体：${hint}；放好后可拖手柄改大小、拖动挪位置，Esc 取消`)
+    setTimeout(() => get().showToast(null), 3600)
+    return true
+  },
   placePenAt: (cabinetId, x, y) => {
     const st = get()
     const pp = st.penPlace
@@ -873,6 +941,15 @@ export const useStore = create<StudioState>((set, get) => ({
     if (!pp || !project) return false
     const cab = project.cabinets.find((c) => c.id === cabinetId)
     if (!cab) return false
+    // 放置成功后清除「待放置」标记（之后可继续点按换格子，部件已存在）
+    const placedPen = (): PenPlaceState => {
+      const n: PenPlaceState = { ...pp, cabinetId }
+      delete n.pending
+      delete n.productId
+      delete n.hardwareType
+      delete n.force
+      return n
+    }
     if (pp.kind === 'board' || pp.kind === 'hardware') {
       const clampC = (v: number, half: number, max: number) => Math.round(Math.min(Math.max(v, half), Math.max(half, max - half)))
       if (cab.freeform) {
@@ -888,7 +965,7 @@ export const useStore = create<StudioState>((set, get) => ({
               ? { ...c, panels: c.panels.map((q) => (q.id === pp.id ? { ...q, position: [px, py, q.position[2]] as Vec3, customized: true } : q)) }
               : c)),
           }), { recalc: false })
-          set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: pp.id }, penPlace: { ...pp, cabinetId } })
+          set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: pp.id }, penPlace: placedPen() })
           st.showToast(`笔触放置：${p.name} 已移到点击位置（${px}，${py}）；继续点可换位置，Esc 结束`)
           setTimeout(() => get().showToast(null), 2800)
           return true
@@ -903,7 +980,7 @@ export const useStore = create<StudioState>((set, get) => ({
             ? { ...c, hardware: c.hardware.map((q) => (q.id === pp.id ? { ...q, position: [px, py, q.position[2]] as Vec3, customized: true } : q)) }
             : c)),
         }), { recalc: false })
-        set({ selectedCabinetId: cabinetId, selection: { kind: 'hardware', id: pp.id }, penPlace: { ...pp, cabinetId } })
+        set({ selectedCabinetId: cabinetId, selection: { kind: 'hardware', id: pp.id }, penPlace: placedPen() })
         st.showToast(`笔触放置：${hw.name} 已移到点击位置（${px}，${py}）；继续点可换位置，Esc 结束`)
         setTimeout(() => get().showToast(null), 2800)
         return true
@@ -917,25 +994,64 @@ export const useStore = create<StudioState>((set, get) => ({
       const bcx = (block.x0 + block.x1) / 2
       if (pp.kind === 'board') {
         const p = cab.panels.find((q) => q.id === pp.id)
-        if (!p) { set({ penPlace: null }); return false }
+        const pendingBoard = !p && !!pp.pending
+        if (!p && !pendingBoard) { set({ penPlace: null }); return false }
         // 自定义板件按点击处格子适配：宽度铺满该格（可再拖手柄调宽），放在点击高度（夹在格子内），厚度 / 深度尽量保留
-        const T = Math.max(6, p.size[1])
+        const T = Math.max(6, p ? p.size[1] : (cab.boardThickness || 18))
         const w = Math.max(60, Math.round(block.w * 10) / 10)
-        const depth = Math.max(60, Math.min(p.size[2], Math.max(60, cab.depth - 2 * (cab.boardThickness || 18) - (cab.backThickness ?? 9))))
+        const maxDepth = Math.max(60, cab.depth - 2 * (cab.boardThickness || 18) - (cab.backThickness ?? 9))
+        const depth = Math.max(60, Math.min(p ? p.size[2] : maxDepth, maxDepth))
         const py = Math.round(Math.max(block.y0 + T / 2, Math.min(block.y1 - T / 2, y)))
         const px = Math.round(bcx * 10) / 10
+        const pname = p?.name ?? '自定义板件'
         mutate(get, set, (pj) => ({
           ...pj,
-          cabinets: pj.cabinets.map((c) => (c.id === cabinetId
-            ? { ...c, panels: c.panels.map((q) => (q.id === pp.id ? { ...q, size: [w, T, depth] as Vec3, position: [px, py, q.position[2]] as Vec3, customized: true } : q)) }
-            : c)),
+          cabinets: pj.cabinets.map((c) => {
+            if (c.id !== cabinetId) return c
+            if (pendingBoard) {
+              const np: Panel = {
+                id: pp.id, kind: 'fixedShelf', name: pname, size: [w, T, depth] as Vec3,
+                position: [px, py, c.depth / 2] as Vec3, rotation: [0, 0, 0] as Vec3,
+                thickness: T, materialId: c.materialId, visible: true, locked: false, customized: true,
+              }
+              return { ...c, panels: [...c.panels, np] }
+            }
+            return { ...c, panels: c.panels.map((q) => (q.id === pp.id ? { ...q, size: [w, T, depth] as Vec3, position: [px, py, q.position[2]] as Vec3, customized: true } : q)) }
+          }),
         }), { recalc: false })
-        set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: pp.id }, penPlace: { ...pp, cabinetId } })
-        st.showToast(`笔触放置：${p.name} 已按格子 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${w}×${T}×${depth}mm（放在点击高度；继续点可换格子，拖蓝色手柄可改大小，Esc 结束）`)
+        set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: pp.id }, penPlace: placedPen() })
+        st.showToast(`${pendingBoard ? '已放置' : '笔触放置'}：${pname} 已按格子 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${w}×${T}×${depth}mm（放在点击高度；继续点可换格子，拖蓝色手柄可改大小，Esc 结束）`)
         setTimeout(() => get().showToast(null), 3200)
         return true
       }
-      const hw = cab.hardware.find((q) => q.id === pp.id)
+      let hw = cab.hardware.find((q) => q.id === pp.id)
+      let pendingHw: Hardware | undefined
+      let legacyRemove: Set<string> | undefined
+      if (!hw && pp.pending) {
+        // 待放置：首次点击才真正创建五金（参数化产品按型号构建、基础五金按类型创建），随后按点击处格子适配
+        const pid = pp.hardwareType ? legacyProductId(pp.hardwareType) : pp.productId
+        const product = pid ? findHardwareProduct(project.hardwareProducts, pid) : undefined
+        // 与 addHardwareProduct 一致：同型号旧版基础五金待升级，不参与碰撞校验
+        const compatLegacy = product && pp.hardwareType ? (LEGACY_TYPES_FOR_PRODUCT[product.id] ?? []) : []
+        const legacyIds = compatLegacy.length ? cab.hardware.filter((h) => !h.productId && compatLegacy.includes(h.type)).map((h) => h.id) : []
+        const fitCtx = { hardware: legacyIds.length ? cab.hardware.filter((h) => !legacyIds.includes(h.id)) : cab.hardware, drawers: cab.drawers, panels: cab.panels, doors: cab.doors }
+        if (product) {
+          const fit = checkHardwareFit(product, cab, fitCtx)
+          if (!fit.placement || (!fit.ok && !pp.force)) {
+            const msg = `无法放置「${product.name}」：${fit.errors.map((e) => e.message).join('；')}`
+            set({ fitResult: fit, penPlace: null })
+            st.showToast(msg)
+            setTimeout(() => get().showToast(null), 6000)
+            return false
+          }
+          pendingHw = buildHardwareInstance(product, fit.placement, pp.id)
+          if (pp.hardwareType && legacyIds.length) legacyRemove = new Set(legacyIds)
+        } else if (pp.hardwareType) {
+          pendingHw = createHardware(pp.hardwareType, cab)
+          pendingHw.id = pp.id
+        }
+        hw = pendingHw
+      }
       if (!hw) { set({ penPlace: null }); return false }
       // 五金按点击处格子适配：衣通 / 灯带 / 踢脚线 / 毛巾杆 / 挂钩条 这类通长件长度铺满该格宽度；其余件按点击位置夹在格子内
       const stretchable = ['hangerRod', 'ledStrip', 'toeKickLine', 'towelBar', 'hookRail'].includes(hw.type)
@@ -945,14 +1061,20 @@ export const useStore = create<StudioState>((set, get) => ({
         ? Math.round(bcx * 10) / 10
         : Math.round(Math.min(Math.max(x, block.x0 + size[0] / 2), Math.max(block.x0 + size[0] / 2, block.x1 - size[0] / 2)) * 10) / 10
       const py = Math.round(Math.min(Math.max(y, block.y0 + size[1] / 2), Math.max(block.y0 + size[1] / 2, block.y1 - size[1] / 2)) * 10) / 10
+      const pz = hw.position[2]
       mutate(get, set, (pj) => ({
         ...pj,
-        cabinets: pj.cabinets.map((c) => (c.id === cabinetId
-          ? { ...c, hardware: c.hardware.map((q) => (q.id === pp.id ? { ...q, size, position: [px, py, q.position[2]] as Vec3, customized: true } : q)) }
-          : c)),
+        cabinets: pj.cabinets.map((c) => {
+          if (c.id !== cabinetId) return c
+          if (pendingHw) {
+            const kept = legacyRemove ? c.hardware.filter((q) => !legacyRemove!.has(q.id)) : c.hardware
+            return { ...c, hardware: [...kept, { ...pendingHw!, size, position: [px, py, pz] as Vec3, customized: true }] }
+          }
+          return { ...c, hardware: c.hardware.map((q) => (q.id === pp.id ? { ...q, size, position: [px, py, q.position[2]] as Vec3, customized: true } : q)) }
+        }),
       }), { recalc: false })
-      set({ selectedCabinetId: cabinetId, selection: { kind: 'hardware', id: pp.id }, penPlace: { ...pp, cabinetId } })
-      st.showToast(`笔触放置：${hw.name} 已按格子 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配放在（${px}，${py}）${stretchable ? `，长度 ${Math.round(size[0])}mm` : ''}（继续点可换格子，Esc 结束）`)
+      set({ selectedCabinetId: cabinetId, selection: { kind: 'hardware', id: pp.id }, penPlace: placedPen() })
+      st.showToast(`${pendingHw ? '已放置' : '笔触放置'}：${hw.name} 已按格子 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配放在（${px}，${py}）${stretchable ? `，长度 ${Math.round(size[0])}mm` : ''}（继续点可换格子，Esc 结束）`)
       setTimeout(() => get().showToast(null), 3000)
       return true
     }
@@ -990,7 +1112,7 @@ export const useStore = create<StudioState>((set, get) => ({
           }
         }),
       }), { recalc: false })
-      set({ selectedCabinetId: cabinetId, selection: { kind: 'door', id: pp.id }, penPlace: { ...pp, cabinetId } })
+      set({ selectedCabinetId: cabinetId, selection: { kind: 'door', id: pp.id }, penPlace: placedPen() })
       st.showToast(`笔触放置：${nextDoor.name} 已按分块 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${Math.round(nextDoor.size[0])}×${Math.round(nextDoor.size[1])}mm（继续点可换格子/位置，Esc 结束）`)
       setTimeout(() => get().showToast(null), 3000)
       return true
@@ -998,7 +1120,8 @@ export const useStore = create<StudioState>((set, get) => ({
     if (pp.kind === 'drawer') {
       const old = cab.drawers.find((d) => d.id === pp.id)
       const gen = makeAddedDrawer(cab, block, pp.id, pp.nameIndex ?? cab.drawers.length + 1)
-      const isProduct = !!old?.productId
+      const pendingProduct = !old && pp.productId ? findHardwareProduct(project.hardwareProducts, pp.productId) : undefined
+      const isProduct = !!old?.productId || !!pendingProduct
       if (old) {
         gen.drawer.name = old.name
         gen.drawer.extension = old.extension
@@ -1015,6 +1138,23 @@ export const useStore = create<StudioState>((set, get) => ({
           if (old.slideLength !== undefined) gen.drawer.slideLength = Math.min(old.slideLength, gen.drawer.size[2])
           if (old.color) gen.drawer.color = old.color
         }
+      } else if (pendingProduct) {
+        // 待放置参数化抽屉产品首次放置：按格子尺寸/位置生成抽盒，同时套用产品型号与结构参数
+        const proto = buildDrawerFromProduct(pendingProduct, {
+          position: gen.drawer.position, rotation: [0, 0, 0], size: gen.drawer.size,
+          drawer: { size: gen.drawer.size, position: gen.drawer.position },
+        }, pp.id, cab.materialId)
+        gen.drawer.name = pendingProduct.name
+        gen.drawer.productId = pendingProduct.id
+        gen.drawer.type = proto.type
+        gen.drawer.softClose = proto.softClose
+        gen.drawer.frontThickness = proto.frontThickness
+        if (proto.sideThickness !== undefined) gen.drawer.sideThickness = proto.sideThickness
+        if (proto.bottomThickness !== undefined) gen.drawer.bottomThickness = proto.bottomThickness
+        if (proto.backThickness !== undefined) gen.drawer.backThickness = proto.backThickness
+        if (proto.gap !== undefined) gen.drawer.gap = proto.gap
+        if (proto.slideLength !== undefined) gen.drawer.slideLength = Math.min(proto.slideLength, gen.drawer.size[2])
+        if (proto.color) gen.drawer.color = proto.color
       }
       const addedPanels = isProduct ? [] : gen.panels
       const rmDoors = new Set(cover.doorIds)
@@ -1033,21 +1173,25 @@ export const useStore = create<StudioState>((set, get) => ({
           }
         }),
       }), { recalc: false })
-      set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id: pp.id }, penPlace: { ...pp, cabinetId } })
+      set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id: pp.id }, penPlace: placedPen() })
       const modelNote = isProduct ? '（保留产品型号与结构参数）' : ''
       st.showToast(`笔触放置：${gen.drawer.name} 已按分块 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${Math.round(gen.drawer.size[0])}×${Math.round(gen.drawer.size[1])}mm${modelNote}（继续点可换格子/位置，Esc 结束）`)
       setTimeout(() => get().showToast(null), 3000)
       return true
     }
     const oldPanel = cab.panels.find((p) => p.id === pp.id)
-    const panel = makePegboard(cab, block, pp.id, oldPanel?.name ?? '洞洞板')
+    const pegName = oldPanel?.name ?? (() => {
+      const n = cab.panels.filter((p) => p.name.startsWith('洞洞板')).length + 1
+      return n === 1 ? '洞洞板' : `洞洞板 ${n}`
+    })()
+    const panel = makePegboard(cab, block, pp.id, pegName)
     mutate(get, set, (p) => ({
       ...p,
       cabinets: p.cabinets.map((c) => (c.id === cabinetId
         ? { ...c, panels: [...c.panels.filter((p2) => p2.id !== pp.id), panel] }
         : c)),
     }), { recalc: false })
-    set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: pp.id }, penPlace: { ...pp, cabinetId } })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: pp.id }, penPlace: placedPen() })
     st.showToast(`笔触放置：${panel.name} 已按分块 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${Math.round(panel.size[0])}×${Math.round(panel.size[1])}mm（继续点可换格子/位置，Esc 结束）`)
     setTimeout(() => get().showToast(null), 3000)
     return true

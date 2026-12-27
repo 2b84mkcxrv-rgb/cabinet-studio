@@ -1732,7 +1732,9 @@ export function View3D() {
     : undefined
 
   const helpText = penPlace
-    ? `笔触放置：点哪个格子就按那个格子放置（${penKindLabel(penPlace.kind)}${penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '按格子适配大小与位置' : '按落点格子自动适配'}）；可连续点按换格子，Esc 结束`
+    ? (penPlace.pending
+      ? `待放置：${penKindLabel(penPlace.kind)}（尚未加入柜体）——点击柜内的空格/格子才按格子大小自动适配放置；Esc 取消`
+      : `笔触放置：点哪个格子就按那个格子放置（${penKindLabel(penPlace.kind)}${penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '按格子适配大小与位置' : '按落点格子自动适配'}）；可连续点按换格子，Esc 结束`)
     : tool === 'cut'
     ? '切割：按住划直线（自动吸附水平 / 竖直，按当前视角选择切面），松开把该位置的板件整块一分为二、切后两块可分别选中（门板/抽屉临时隐藏，方便切内部板件）'
     : tool === 'add'
@@ -1799,7 +1801,9 @@ export function View3D() {
       {penPlace && tool !== 'cut' && (
         <div className="pen-overlay" data-pen-overlay onPointerDown={onPenDown} role="presentation">
           <div className="pen-overlay-hint">
-            笔触放置：点哪个格子就按那个格子放置（{penKindLabel(penPlace.kind)}{penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '按格子适配大小与位置' : '按落点格子自动适配'}）· 可连续点按换格子 · Esc 结束
+            {penPlace.pending
+              ? `待放置：${penKindLabel(penPlace.kind)}（尚未加入柜体）——点击柜内的空格/格子才按格子大小自动适配放置 · Esc 取消`
+              : `笔触放置：点哪个格子就按那个格子放置（${penKindLabel(penPlace.kind)}${penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '按格子适配大小与位置' : '按落点格子自动适配'}）· 可连续点按换格子 · Esc 结束`}
           </div>
         </div>
       )}

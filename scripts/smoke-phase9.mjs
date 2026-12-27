@@ -14,10 +14,10 @@ const tab = async (page, name) => {
   await page.waitForTimeout(240)
 }
 /** 读取组件库目标分块下拉里的「空余」分块尺寸（选项文字：分块 #n · W×H mm · 空余） */
-const readEmptyBlocks = (page) => page.locator('[data-comp-block]').evaluate((e) => Array.from(e.options).map((o) => o.textContent ?? ''))
-  .then((opts) => opts.slice(1).filter((t) => t.includes('空余')).map((t) => {
-    const m = t.match(/(\d+)×(\d+) mm/)
-    return { w: Number(m[1]), h: Number(m[2]), text: t }
+const readEmptyBlocks = (page) => page.locator('[data-comp-block]').evaluate((e) => Array.from(e.options).slice(1).map((o) => ({ idx: Number(o.value), text: o.textContent ?? '' })))
+  .then((opts) => opts.filter((o) => o.text.includes('空余')).map(({ idx, text }) => {
+    const m = text.match(/(\d+)×(\d+) mm/)
+    return { idx, w: Number(m[1]), h: Number(m[2]), text }
   }))
 
 try {
@@ -64,11 +64,26 @@ try {
   assert(empty.length === 14, `书柜应有 14 个空余分块，实际 ${empty.length}`)
   const gap = cab.doorGap ?? 3
   const DT = cab.doorThickness || 18
+  const backId = cab.panels.find((p) => p.kind === 'back').id
+  // 新交互：点击组件按钮只进入「待放置」（不自动出现），再点柜内空格/格子才按该格大小放置
+  // 书柜分块 2 列 × 7 行（从上到下、从左到右），用分块序号点击对应格子中心
+  const placeBlock = async (idx) => {
+    const box = await page.locator(`#view2d-svg [data-part-id="${backId}"] rect`).first().boundingBox()
+    assert(box, '2D 背板不可见，无法点击分块')
+    const col = idx % 2, row = Math.floor(idx / 2)
+    await page.mouse.click(box.x + box.width * ((col + 0.5) / 2), box.y + box.height * ((row + 0.5) / 7))
+    await page.waitForTimeout(520)
+  }
 
-  // 2.1 上翻门：自动选择面积最大的空余分块
+  // 2.1 上翻门：先进入待放置（不自动出现），再点面积最大的空余分块放置并按该格适配
   const largest = empty.slice().sort((a, b) => b.w * b.h - a.w * a.h)[0]
   await page.locator('[data-add-door="up"]').click()
-  await page.waitForTimeout(420)
+  await page.waitForTimeout(380)
+  let st9 = await st(page, () => window.__store.getState())
+  assert((await cabById(page, regId)).doors.length === 0, '点击上翻门后尚未点格子，不应自动出现门板')
+  assert(st9.penPlace?.kind === 'door' && st9.penPlace?.pending === true && st9.selection === null, `上翻门点击后应处于待放置：${JSON.stringify(st9.penPlace)}/${JSON.stringify(st9.selection)}`)
+  assert(st9.toast && st9.toast.includes('待放置'), `待放置提示异常：${st9.toast}`)
+  await placeBlock(largest.idx)
   cab = await cabById(page, regId)
   const dUp = cab.doors[cab.doors.length - 1]
   assert(cab.doors.length === 1 && dUp, '点击上翻门未生成门板')
@@ -79,8 +94,8 @@ try {
   assert(Math.abs(dUp.size[2] - DT) < 0.01, `门板厚度应=${DT}，实际 ${dUp.size[2]}`)
   assert(Math.abs(dUp.position[2] - (cab.depth + DT / 2 + gap)) < 0.01, `门板应外挂在柜前：z=${dUp.position[2]}`)
   const toastUp = await st(page, () => window.__store.getState().toast)
-  assert(toastUp && toastUp.includes('上翻门') && toastUp.includes('自动适配'), `上翻门 toast 异常：${toastUp}`)
-  log(`组件库添加门上翻门：按空余分块 ${largest.w}×${largest.h} 自动适配为 ${Math.round(dUp.size[0])}×${Math.round(dUp.size[1])}×${dUp.size[2]}mm、外挂 z=${dUp.position[2]} OK`)
+  assert(toastUp && toastUp.includes('上翻门') && toastUp.includes('按分块') && toastUp.includes('适配为'), `上翻门 toast 异常：${toastUp}`)
+  log(`组件库添加门上翻门：点添加先待放置（不自动出现），点最大空余分块 ${largest.w}×${largest.h} 才生成并适配为 ${Math.round(dUp.size[0])}×${Math.round(dUp.size[1])}×${dUp.size[2]}mm、外挂 z=${dUp.position[2]} OK`)
 
   // 2.2 右开 / 下翻 / 玻璃左开 / 推拉 / 左开
   const more = [
@@ -92,8 +107,13 @@ try {
   ]
   for (const m of more) {
     const before = (await cabById(page, regId)).doors.length
+    const emptyNow = await readEmptyBlocks(page)
+    assert(emptyNow.length > 0, `添加 ${m.btn} 前应有空余分块`)
+    const tgt = emptyNow.slice().sort((a, b) => b.w * b.h - a.w * a.h)[0]
     await page.locator(`[data-add-door="${m.btn}"]`).click()
-    await page.waitForTimeout(380)
+    await page.waitForTimeout(320)
+    assert((await cabById(page, regId)).doors.length === before, `点击 ${m.btn} 后未点格子不应自动出现门板`)
+    await placeBlock(tgt.idx)
     const c2 = await cabById(page, regId)
     assert(c2.doors.length === before + 1, `添加 ${m.btn} 后门数应 +1：${before} → ${c2.doors.length}`)
     const d = c2.doors[c2.doors.length - 1]
@@ -119,11 +139,18 @@ try {
   assert(await page.locator('[data-add-drawer]').count() === 1, '抽屉页缺少「添加抽屉」按钮')
   assert(await page.locator('[data-comp-block]').count() === 1, '抽屉页缺少目标分块选择器')
   const emptyBeforeDrawer = await readEmptyBlocks(page)
+  const drawerTarget = emptyBeforeDrawer.slice().sort((a, b) => b.w * b.h - a.w * a.h)[0]
   await page.locator('[data-add-drawer]').click()
-  await page.waitForTimeout(420)
+  await page.waitForTimeout(380)
+  st9 = await st(page, () => window.__store.getState())
+  assert((await cabById(page, regId)).drawers.length === 0, '点击添加抽屉后尚未点格子，不应自动出现抽屉')
+  assert(st9.penPlace?.kind === 'drawer' && st9.penPlace?.pending === true, `添加抽屉后应处于待放置：${JSON.stringify(st9.penPlace)}`)
+  const hintDr = await page.locator('[data-pen-place-hint]').innerText()
+  assert(hintDr.includes('待放置') && hintDr.includes('尚未加入柜体'), `待放置提示条异常：${hintDr}`)
+  await placeBlock(drawerTarget.idx)
   cab = await cabById(page, regId)
   const dr = cab.drawers[cab.drawers.length - 1]
-  assert(cab.drawers.length === 1 && dr && dr.customized === true, '添加抽屉未生成抽屉')
+  assert(cab.drawers.length === 1 && dr && dr.customized === true, '点空格后未生成抽屉')
   const drPanels = cab.panels.filter((p) => p.groupId === dr.id)
   assert(drPanels.length === 4, `抽屉应生成 4 块箱体板件，实际 ${drPanels.length}`)
   const fits = emptyBeforeDrawer.some((b) => Math.abs(dr.size[0] - (b.w - gap * 2)) <= 1.5 && Math.abs(dr.size[1] - (b.h <= 620 ? b.h - gap * 2 : 260)) <= 1.5)
@@ -134,8 +161,8 @@ try {
   const sidePanels = drPanels.filter((p) => p.kind === 'drawerSide')
   assert(sidePanels.length === 2 && drPanels.some((p) => p.kind === 'drawerBottom'), '抽屉缺少左右侧板或底板')
   const toastDr = await st(page, () => window.__store.getState().toast)
-  assert(toastDr && toastDr.includes('抽屉') && toastDr.includes('自动适配'), `抽屉 toast 异常：${toastDr}`)
-  log(`组件库添加抽屉：按空余分块自动适配为 ${Math.round(dr.size[0])}×${Math.round(dr.size[1])}×${Math.round(dr.size[2])}mm，生成面板+左右侧板+底板 4 件 OK`)
+  assert(toastDr && toastDr.includes('抽屉') && toastDr.includes('按分块') && toastDr.includes('适配为'), `抽屉 toast 异常：${toastDr}`)
+  log(`组件库添加抽屉：点添加先待放置（不自动出现），点空余分块 ${drawerTarget.w}×${drawerTarget.h} 才适配为 ${Math.round(dr.size[0])}×${Math.round(dr.size[1])}×${Math.round(dr.size[2])}mm，生成面板+左右侧板+底板 4 件 OK`)
 
   // ============================================================
   // 4. 组件库「板件」→ 洞洞板：按分块适配、阵列真实圆孔、2D 显示孔
@@ -145,11 +172,14 @@ try {
   const emptyBeforePeg = await readEmptyBlocks(page)
   assert(emptyBeforePeg.length === 7, `加 6 门 + 1 抽屉后应剩 7 个空余分块，实际 ${emptyBeforePeg.length}`)
   const pegBlock = emptyBeforePeg.slice().sort((a, b) => b.w * b.h - a.w * a.h)[0]
+  const panelsBeforePeg = (await cabById(page, regId)).panels.length
   await page.locator('[data-add-pegboard]').click()
-  await page.waitForTimeout(500)
+  await page.waitForTimeout(380)
+  assert((await cabById(page, regId)).panels.length === panelsBeforePeg, '点击洞洞板后尚未点格子，不应自动出现洞洞板')
+  await placeBlock(pegBlock.idx)
   cab = await cabById(page, regId)
   const peg = cab.panels.find((p) => p.holes && p.holes.length > 0)
-  assert(peg, '添加洞洞板未生成带圆孔板件')
+  assert(peg, '点空格后未生成带圆孔板件')
   assert(peg.kind === 'fixedShelf' && peg.customized === true, `洞洞板类型/标记异常：${peg.kind}/${peg.customized}`)
   assert(Math.abs(peg.size[0] - (pegBlock.w - 24)) <= 1.5 && Math.abs(peg.size[1] - (pegBlock.h - 24)) <= 1.5,
     `洞洞板应按最大空余分块 ${pegBlock.w}×${pegBlock.h} 收缩 24mm 适配：实际 ${peg.size[0]}×${peg.size[1]}`)
@@ -195,8 +225,11 @@ try {
   await page.locator('[data-comp-block]').selectOption(targetOpt.v)
   await page.waitForTimeout(150)
   const beforeSel = await cabById(page, regId)
+  const selBlockIdx = Number(targetOpt.v)
   await page.locator('[data-add-door="glass-right"]').click()
-  await page.waitForTimeout(420)
+  await page.waitForTimeout(360)
+  assert((await cabById(page, regId)).doors.length === beforeSel.doors.length, '点击门型后尚未点格子不应自动出现门板')
+  await placeBlock(selBlockIdx)
   const afterSel = await cabById(page, regId)
   const gDoor = afterSel.doors[afterSel.doors.length - 1]
   assert(gDoor.name.startsWith('玻璃右开平开门') && gDoor.type === 'rightHinge' && gDoor.glass === true, `指定分块添加玻璃右开门异常：${gDoor.name}/${gDoor.type}`)

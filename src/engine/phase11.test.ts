@@ -359,3 +359,160 @@ describe('格子识别（棋盘式局部切割）与组件按格子适配', () =
     vi.useRealTimers()
   })
 })
+
+describe('待放置（延迟创建）：选组件不自动出现，点空格/格子才按格大小创建', () => {
+  it('点击添加抽屉：不立即生成；点内部隔板围成的格子才创建并按格大小适配；换格不复制；Esc 取消不留痕', () => {
+    vi.useFakeTimers()
+    const { cab } = freshProject()
+    const blocks = cabinetBlocks(cab)
+    // 取一个内部格子（衣柜竖隔板/层板围成的小格）
+    const cell = blocks.find((b) => b.w < cab.width * 0.75 && b.h < cab.height)!
+    expect(cell).toBeTruthy()
+    const cx = (cell.x0 + cell.x1) / 2
+    const cy = (cell.y0 + cell.y1) / 2
+    const drawersBefore = useStore.getState().project!.cabinets[0].drawers.length
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'drawer' })).toBe(true)
+    let st = useStore.getState()
+    expect(st.project!.cabinets[0].drawers).toHaveLength(drawersBefore)
+    expect(st.penPlace?.kind).toBe('drawer')
+    expect(st.penPlace?.pending).toBe(true)
+    expect(st.selection).toBeNull()
+    expect(st.toast ?? '').toContain('待放置')
+    expect(st.toast ?? '').toContain('尚未加入柜体')
+
+    // 未点空格前 Esc 取消：不留下任何抽屉
+    st.cancelPenPlace()
+    expect(useStore.getState().penPlace).toBeNull()
+    expect(useStore.getState().project!.cabinets[0].drawers).toHaveLength(drawersBefore)
+
+    // 再次待放置并点格子：按该格大小自动创建抽屉
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'drawer' })).toBe(true)
+    const pid = useStore.getState().penPlace!.id
+    expect(useStore.getState().placePenAt(cab.id, cx, cy)).toBe(true)
+    st = useStore.getState()
+    const created = st.project!.cabinets[0].drawers.find((d) => d.id === pid)!
+    expect(created).toBeTruthy()
+    const gap = cab.doorGap ?? 3
+    expect(created.size[0]).toBeCloseTo(Math.max(80, cell.w - gap * 2), 1)
+    expect(created.size[1]).toBeCloseTo(Math.max(60, Math.min(cell.h - gap * 2, cell.h <= 620 ? cell.h - gap * 2 : 260)), 1)
+    expect(created.position[0]).toBeCloseTo(cx, 1)
+    expect(st.project!.cabinets[0].panels.filter((p) => p.groupId === pid)).toHaveLength(4)
+    expect(st.penPlace?.pending).toBeFalsy()
+    expect(st.penPlace?.id).toBe(pid)
+    expect(st.selection).toEqual({ kind: 'drawer', id: pid })
+
+    // 再点另一个格子：移动同一只抽屉，不复制，尺寸随新格重新适配
+    const cell2 = blocks.find((b) => b !== cell && Math.round(b.x0) !== Math.round(cell.x0)) ?? blocks.find((b) => b !== cell)!
+    const cx2 = (cell2.x0 + cell2.x1) / 2
+    const cy2 = (cell2.y0 + cell2.y1) / 2
+    expect(useStore.getState().placePenAt(cab.id, cx2, cy2)).toBe(true)
+    st = useStore.getState()
+    const moved = st.project!.cabinets[0].drawers.filter((d) => d.id === pid)
+    expect(moved).toHaveLength(1)
+    expect(moved[0].size[0]).toBeCloseTo(Math.max(80, cell2.w - gap * 2), 1)
+    expect(moved[0].position[0]).toBeCloseTo(cx2, 1)
+    vi.useRealTimers()
+  })
+
+  it('门板 / 洞洞板 / 自定义板件 / 灯带：点击添加均先待放置，点格才创建并按格适配', () => {
+    vi.useFakeTimers()
+    const { cab } = freshProject()
+    const blocks = cabinetBlocks(cab)
+    const cell = blocks.find((b) => b.w < cab.width * 0.75 && b.h < cab.height)!
+    const cx = (cell.x0 + cell.x1) / 2
+    const cy = (cell.y0 + cell.y1) / 2
+    const gap = cab.doorGap ?? 3
+
+    // 门板
+    const doors0 = useStore.getState().project!.cabinets[0].doors.length
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'door', openDir: 'left' })).toBe(true)
+    expect(useStore.getState().project!.cabinets[0].doors.length).toBe(doors0)
+    expect(useStore.getState().penPlace?.pending).toBe(true)
+    const doorId = useStore.getState().penPlace!.id
+    expect(useStore.getState().placePenAt(cab.id, cx, cy)).toBe(true)
+    const door = useStore.getState().project!.cabinets[0].doors.find((d) => d.id === doorId)!
+    expect(door).toBeTruthy()
+    expect(door.size[0]).toBeCloseTo(Math.max(60, cell.w - gap * 2), 1)
+    expect(door.position[0]).toBeCloseTo(cx, 1)
+    useStore.getState().cancelPenPlace()
+
+    // 洞洞板
+    const panels0 = useStore.getState().project!.cabinets[0].panels.length
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'pegboard' })).toBe(true)
+    expect(useStore.getState().project!.cabinets[0].panels.length).toBe(panels0)
+    const pegId = useStore.getState().penPlace!.id
+    expect(useStore.getState().placePenAt(cab.id, cx, cy)).toBe(true)
+    const peg = useStore.getState().project!.cabinets[0].panels.find((p) => p.id === pegId)!
+    expect(peg && peg.holes && peg.holes.length > 0).toBe(true)
+    expect(peg.size[0]).toBeCloseTo(Math.max(100, Math.round(cell.w - 24)), 0)
+    useStore.getState().cancelPenPlace()
+
+    // 自定义板件：按格宽铺满并居中
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'board' })).toBe(true)
+    expect(useStore.getState().project!.cabinets[0].panels.length).toBe(panels0 + 1)
+    const boardId = useStore.getState().penPlace!.id
+    expect(useStore.getState().placePenAt(cab.id, cx, cy)).toBe(true)
+    const board = useStore.getState().project!.cabinets[0].panels.find((p) => p.id === boardId)!
+    expect(board).toBeTruthy()
+    expect(board.size[0]).toBeCloseTo(cell.w, 0)
+    expect(board.position[0]).toBeCloseTo(cx, 1)
+    useStore.getState().cancelPenPlace()
+
+    // 基础五金灯带：通长按格宽铺满、居中
+    const hw0 = useStore.getState().project!.cabinets[0].hardware.length
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'hardware', hardwareType: 'ledStrip' })).toBe(true)
+    expect(useStore.getState().project!.cabinets[0].hardware.length).toBe(hw0)
+    const hwId = useStore.getState().penPlace!.id
+    expect(useStore.getState().placePenAt(cab.id, cx, cy)).toBe(true)
+    const hw = useStore.getState().project!.cabinets[0].hardware.find((h) => h.id === hwId)!
+    expect(hw).toBeTruthy()
+    expect(hw.name).toBe('灯带')
+    expect(hw.size[0]).toBeCloseTo(cell.w, 0)
+    expect(hw.position[0]).toBeCloseTo(cx, 1)
+    useStore.getState().cancelPenPlace()
+
+    // 未点格子直接 Esc：以上均不留残留
+    const counts = {
+      doors: useStore.getState().project!.cabinets[0].doors.length,
+      panels: useStore.getState().project!.cabinets[0].panels.length,
+      hardware: useStore.getState().project!.cabinets[0].hardware.length,
+    }
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'door', openDir: 'right' })).toBe(true)
+    useStore.getState().cancelPenPlace()
+    expect(useStore.getState().project!.cabinets[0].doors.length).toBe(counts.doors)
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'board' })).toBe(true)
+    useStore.getState().cancelPenPlace()
+    expect(useStore.getState().project!.cabinets[0].panels.length).toBe(counts.panels)
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'hardware', hardwareType: 'towelBar' })).toBe(true)
+    useStore.getState().cancelPenPlace()
+    expect(useStore.getState().project!.cabinets[0].hardware.length).toBe(counts.hardware)
+    vi.useRealTimers()
+  })
+
+  it('参数化抽屉产品待放置：点格创建后保留产品型号、结构参数与滑轨夹紧', () => {
+    vi.useFakeTimers()
+    const { cab } = freshProject()
+    const blocks = cabinetBlocks(cab)
+    const cell = blocks.find((b) => b.h <= 620) ?? blocks[0]
+    const cx = (cell.x0 + cell.x1) / 2
+    const cy = (cell.y0 + cell.y1) / 2
+    const drawerCount0 = useStore.getState().project!.cabinets[0].drawers.length
+    expect(useStore.getState().beginPlacePending(cab.id, { kind: 'drawer', productId: 'hw-drawer-wood' })).toBe(true)
+    let st = useStore.getState()
+    expect(st.project!.cabinets[0].drawers).toHaveLength(drawerCount0)
+    expect(st.penPlace?.pending).toBe(true)
+    expect(st.penPlace?.productId).toBe('hw-drawer-wood')
+    const id = st.penPlace!.id
+    expect(st.placePenAt(cab.id, cx, cy)).toBe(true)
+    st = useStore.getState()
+    const d = st.project!.cabinets[0].drawers.find((x) => x.id === id)!
+    expect(d.productId).toBe('hw-drawer-wood')
+    expect(d.sideThickness).toBe(15)
+    expect(d.frontThickness).toBeGreaterThan(0)
+    expect(d.slideLength!).toBeLessThanOrEqual(d.size[2])
+    expect(d.size[0]).toBeCloseTo(Math.max(80, cell.w - (cab.doorGap ?? 3) * 2), 1)
+    expect(st.project!.cabinets[0].panels.filter((p) => p.groupId === id)).toHaveLength(0)
+    expect(st.penPlace?.pending).toBeFalsy()
+    vi.useRealTimers()
+  })
+})

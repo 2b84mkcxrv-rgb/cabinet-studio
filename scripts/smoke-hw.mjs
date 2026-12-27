@@ -60,6 +60,15 @@ const installFromLibrary = async (page, productId) => {
   await card.scrollIntoViewIfNeeded()
   await card.locator(`[data-install="${productId}"]`).click()
   await page.waitForTimeout(650)
+  // 抽屉类产品在普通柜上安装后先进入「待放置」（不自动出现）：在柜中心格子落点，等效于点击柜内空格放置
+  await page.evaluate(() => {
+    const s = window.__store.getState()
+    if (!s.penPlace?.pending) return
+    const id = s.penPlace.cabinetId
+    const c = s.project.cabinets.find((x) => x.id === id)
+    if (c) s.placePenAt(id, c.width / 2, c.height / 2)
+  })
+  await page.waitForTimeout(550)
 }
 
 const openLib = async (page) => {

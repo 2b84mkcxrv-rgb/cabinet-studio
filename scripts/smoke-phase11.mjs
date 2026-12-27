@@ -345,18 +345,22 @@ try {
   await tab(page, '板件')
   const panelsBefore = (await cabById(page, regId)).panels.length
   await page.locator('.lib-item').filter({ hasText: '自定义板件' }).first().click()
-  await page.waitForTimeout(450)
-  cab = await cabById(page, regId)
-  assert(cab.panels.length === panelsBefore + 1, '添加自定义板件失败')
-  const customP = cab.panels[cab.panels.length - 1]
-  let pp = await st(page, () => window.__store.getState().penPlace)
-  assert(pp?.kind === 'board' && pp?.id === customP.id, `添加自定义板件后应进入笔触放置：${JSON.stringify(pp)}`)
+  await page.waitForTimeout(380)
+  // 新交互：点击自定义板件只进入待放置（不自动出现在柜里），点柜内格子才创建
+  const ppBoard0 = await st(page, () => window.__store.getState().penPlace)
+  assert(ppBoard0?.kind === 'board' && ppBoard0?.pending === true, `点击自定义板件后应进入待放置：${JSON.stringify(ppBoard0)}`)
+  assert((await cabById(page, regId)).panels.length === panelsBefore, '待放置自定义板件不应自动出现')
   const bb3 = await page.locator(`#view2d-svg [data-part-id="${backId}"] rect`).first().boundingBox()
-  // 点柜内左下：板件移到点击处
+  // 点柜内左下：板件在点击处按格子创建
   const t1 = { x: bb3.x + bb3.width * 0.28, y: bb3.y + bb3.height * 0.78 }
   await page.mouse.click(t1.x, t1.y)
-  await page.waitForTimeout(450)
+  await page.waitForTimeout(480)
   cab = await cabById(page, regId)
+  assert(cab.panels.length === panelsBefore + 1, '点空格后添加自定义板件失败')
+  const customP = cab.panels.find((p) => p.id === ppBoard0.id)
+  assert(customP, '点空格后未创建自定义板件')
+  let pp = await st(page, () => window.__store.getState().penPlace)
+  assert(pp?.kind === 'board' && pp?.id === customP.id && !pp?.pending, `点空格放置后应进入笔触放置：${JSON.stringify(pp)}`)
   let cp = cab.panels.find((p) => p.id === customP.id)
   const expX = (t1.x - bb3.x) / bb3.width * cab.width
   const expY = (bb3.y + bb3.height - t1.y) / bb3.height * cab.height
@@ -400,17 +404,22 @@ try {
   await tab(page, '五金')
   const hwBefore = (await cabById(page, regId)).hardware.length
   await page.locator('.lib-item').filter({ hasText: '灯带' }).first().click()
-  await page.waitForTimeout(450)
-  cab = await cabById(page, regId)
-  assert(cab.hardware.length === hwBefore + 1, '添加基础五金灯带失败')
-  const hw = cab.hardware[cab.hardware.length - 1]
-  pp = await st(page, () => window.__store.getState().penPlace)
-  assert(pp?.kind === 'hardware' && pp?.id === hw.id, `添加基础五金后应进入笔触放置：${JSON.stringify(pp)}`)
-  const hb = await page.locator(`#view2d-svg [data-part-id="${hw.id}"] rect`).first().boundingBox()
-  assert(hb, '灯带在 2D 中不可见')
+  await page.waitForTimeout(380)
+  // 新交互：点击灯带只进入待放置（不自动出现），点柜内格子才创建并按格适配
+  const ppHw0 = await st(page, () => window.__store.getState().penPlace)
+  assert(ppHw0?.kind === 'hardware' && ppHw0?.pending === true, `点击灯带后应进入待放置：${JSON.stringify(ppHw0)}`)
+  assert((await cabById(page, regId)).hardware.length === hwBefore, '待放置五金不应自动出现')
   const ht = { x: bb3.x + bb3.width * 0.42, y: bb3.y + bb3.height * 0.52 }
   await page.mouse.click(ht.x, ht.y)
-  await page.waitForTimeout(450)
+  await page.waitForTimeout(480)
+  cab = await cabById(page, regId)
+  assert(cab.hardware.length === hwBefore + 1, '点空格后添加基础五金灯带失败')
+  const hw = cab.hardware.find((h) => h.id === ppHw0.id)
+  assert(hw, '点空格后未创建灯带五金')
+  pp = await st(page, () => window.__store.getState().penPlace)
+  assert(pp?.kind === 'hardware' && pp?.id === hw.id && !pp?.pending, `点空格放置后应进入笔触放置：${JSON.stringify(pp)}`)
+  const hb = await page.locator(`#view2d-svg [data-part-id="${hw.id}"] rect`).first().boundingBox()
+  assert(hb, '灯带在 2D 中不可见')
   const hw2 = (await cabById(page, regId)).hardware.find((h) => h.id === hw.id)
   const hExpY = (bb3.y + bb3.height - ht.y) / bb3.height * cab.height
   // 默认衣柜点击处位于左列格子（约 x 18..891）：通长灯带按格子居中（≈454.5）并铺满格子宽（≈873）

@@ -109,6 +109,13 @@ export function HardwareLibrary() {
     const id = resolveCabinetId()
     if (!id) return
     setLastAttempt({ cabinetId: id, productId: product.id })
+    const s = useStore.getState()
+    const cab = s.project?.cabinets.find((c) => c.id === id)
+    // 抽屉类产品：普通柜安装后先进入「待放置」，点柜内空格/格子才按格子大小创建（不自动出现在柜底）
+    if (cab && !cab.freeform && product.category === 'drawer') {
+      s.beginPlacePending(id, { kind: 'drawer', productId: product.id })
+      return
+    }
     addHardwareProduct(id, product.id)
   }
 

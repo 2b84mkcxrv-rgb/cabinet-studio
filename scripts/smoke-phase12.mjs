@@ -58,10 +58,17 @@ try {
   // ============================================================
   await tab(page, '抽屉')
   await page.locator('.lib-item').first().click()
-  await page.waitForTimeout(500)
+  await page.waitForTimeout(420)
+  // 新交互：点击「添加抽屉」只进入待放置（不自动出现），再点柜内空格/格子才按格大小创建
+  const ppDr0 = await st(page, () => window.__store.getState().penPlace)
+  assert(ppDr0?.kind === 'drawer' && ppDr0?.pending === true, `点击添加抽屉后应处于待放置：${JSON.stringify(ppDr0)}`)
+  assert((await cabById(page, regId)).drawers.length === 2, '待放置抽屉不应自动出现在柜体里（默认仍 2 只）')
+  const drInitPt = { x: bb.x + bb.width * 0.72, y: bb.y + bb.height * 0.28 }
+  await page.mouse.click(drInitPt.x, drInitPt.y)
+  await page.waitForTimeout(520)
   cab = await cabById(page, regId)
-  const addedDrawer = cab.drawers[cab.drawers.length - 1]
-  assert(addedDrawer.name.startsWith('抽屉'), `添加抽屉失败：${addedDrawer?.name}`)
+  const addedDrawer = cab.drawers.find((d) => d.id === ppDr0.id)
+  assert(addedDrawer && addedDrawer.name.startsWith('抽屉'), `点空格后添加抽屉失败：${addedDrawer?.name}`)
   // 笔触激活时点击抽屉本体不取消笔触、不拖动
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
@@ -169,9 +176,14 @@ try {
   // 2.4 玻璃门：框格可见（一线/玻璃门能看出是门），玻璃门后抽屉可双击打开；玻璃门本身双击可开关
   await tab(page, '门板')
   await page.locator('[data-add-door="glass-left"]').click()
-  await page.waitForTimeout(450)
+  await page.waitForTimeout(420)
   const glassId = await st(page, () => window.__store.getState().penPlace?.id)
-  assert(glassId, '添加玻璃门后未进入笔触放置')
+  assert(glassId, '添加玻璃门后未进入待放置')
+  const ppGlass0 = await st(page, () => window.__store.getState().penPlace)
+  assert(ppGlass0?.pending === true, `玻璃门点击后应处于待放置：${JSON.stringify(ppGlass0)}`)
+  // 点柜内上方格子放置玻璃门（之后测试会再把它移到抽屉处）
+  await page.mouse.click(bb.x + bb.width * 0.76, bb.y + bb.height * 0.22)
+  await page.waitForTimeout(480)
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)
   cab = await cabById(page, regId)
@@ -378,10 +390,12 @@ try {
   await tab(page, '五金')
   const hwBefore = (await cabById(page, regId)).hardware.length
   await page.locator('.lib-item').filter({ hasText: '灯带' }).first().click()
-  await page.waitForTimeout(450)
+  await page.waitForTimeout(400)
+  const ppHw0 = await st(page, () => window.__store.getState().penPlace)
+  assert(ppHw0?.kind === 'hardware' && ppHw0?.pending === true, `点击灯带后应处于待放置：${JSON.stringify(ppHw0)}`)
   cabN = await cabById(page, regId)
-  assert(cabN.hardware.length === hwBefore + 1, '添加灯带失败')
-  const hwId = cabN.hardware[cabN.hardware.length - 1].id
+  assert(cabN.hardware.length === hwBefore, '待放置灯带不应自动出现')
+  const hwId = ppHw0.id
   await page.mouse.click(rightPt.x, rightPt.y)
   await page.waitForTimeout(450)
   let hwN = (await cabById(page, regId)).hardware.find((h) => h.id === hwId)

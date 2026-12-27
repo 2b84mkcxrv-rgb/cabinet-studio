@@ -7,7 +7,7 @@ import { CATALOG, CAT_HARDWARE, DOOR_TYPES, DRAWER_TYPES, HARDWARE_CATALOG, META
 import { cabinetBlocks } from '../engine/components'
 import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, defaultSurface, needsSecondColor } from '../data/materials'
 import { materialSwatchStyle, shadeColor } from '../utils/materialSwatch'
-import { useStore } from '../store/useStore'
+import { useStore, type PendingPlaceSpec } from '../store/useStore'
 import type { MaterialType } from '../types'
 
 type Tab = 'cab' | 'shape' | 'panel' | 'door' | 'drawer' | 'hardware' | 'hwlib' | 'metal' | 'cat' | 'note' | 'material'
@@ -72,7 +72,7 @@ export function LibraryPanel() {
   const project = useStore((s) => s.project)
   const cabinetId = useStore((s) => s.selectedCabinetId)
   const selection = useStore((s) => s.selection)
-  const { addCabinet, updateCabinet, addPanel, addHardware, addMaterial, addAnnotation, applyMaterial } = useStore()
+  const { addCabinet, updateCabinet, addMaterial, addAnnotation, applyMaterial } = useStore()
   const toastMsg = (msg: string) => {
     useStore.getState().showToast(msg)
     setTimeout(() => useStore.getState().showToast(null), 2000)
@@ -131,14 +131,31 @@ export function LibraryPanel() {
   const allBlocks = solidCabinet ? cabinetBlocks(solidCabinet) : []
   const emptyBlocks = allBlocks.map((b, i) => ({ b, i })).filter((x) => !x.b.occupied)
   const targetBlockIdx = blockSel >= 0 && blockSel < allBlocks.length ? blockSel : -1
-  const addToSolid = (fn: (id: string) => void, emptyMsg: string) => {
+  // 普通柜：选中组件后进入「待放置」（不自动放进柜体），再点柜体里的空格/格子才创建并按格适配
+  const beginSolidPlace = (spec: PendingPlaceSpec, emptyMsg: string) => {
     if (!solidId) { toastMsg(emptyMsg); return }
-    fn(solidId)
-    setBlockSel(-1)
+    if (useStore.getState().beginPlacePending(solidId, spec)) setBlockSel(-1)
+  }
+  // 自定义板件 / 基础五金：普通柜走待放置；自由拼装区没有格子，沿用直接添加后笔触移动
+  const beginPanelPlace = () => {
+    const id = resolveCabinetId()
+    if (!id) return
+    const s = useStore.getState()
+    const cab = s.project?.cabinets.find((c) => c.id === id)
+    if (cab && !cab.freeform) { s.beginPlacePending(id, { kind: 'board' }); return }
+    s.addPanel(id)
+  }
+  const beginHardwarePlace = (type: NonNullable<PendingPlaceSpec['hardwareType']>) => {
+    const id = resolveCabinetId()
+    if (!id) return
+    const s = useStore.getState()
+    const cab = s.project?.cabinets.find((c) => c.id === id)
+    if (cab && !cab.freeform) { s.beginPlacePending(id, { kind: 'hardware', hardwareType: type }); return }
+    s.addHardware(id, type)
   }
   const blockPicker = solidCabinet ? (
     <label className="comp-block-pick">
-      <span>目标分块（空余 {emptyBlocks.length} 块，已占用 {allBlocks.length - emptyBlocks.length} 块）</span>
+      <span>目标分块参考（空余 {emptyBlocks.length} 块，已占用 {allBlocks.length - emptyBlocks.length} 块；点添加后再点柜内格子放置，以点中的格子为准）</span>
       <select data-comp-block value={targetBlockIdx} onChange={(e) => setBlockSel(Number(e.target.value))}>
         <option value={-1}>自动选择空余分块（推荐）</option>
         {allBlocks.map((b, i) => (
@@ -216,15 +233,15 @@ export function LibraryPanel() {
         )}
         {tab === 'panel' && (
           <div className="lib-list">
-            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区：点「自定义板件」加板，放好后用「移动」摆位置、拖手柄调大小；没有柜体也能直接加' : '在 2D 轮廓视图中可拖动节点；没有柜体时会自动放进「自由拼装区」'}</div>
-            <button className="lib-item" disabled={!project} onClick={() => withTarget((id) => addPanel(id))}>
+            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区：点「自定义板件」加板，放好后用「移动」摆位置、拖手柄调大小；没有柜体也能直接加' : '点击「自定义板件 / 洞洞板」后进入待放置（不会自动出现），再点柜体里的空格/格子才按格子大小放置；没有柜体时会自动放进「自由拼装区」'}</div>
+            <button className="lib-item" disabled={!project} onClick={beginPanelPlace}>
               <span className="lib-item-icon"><PanelTop size={17} /></span>
               <span className="lib-item-main"><strong>自定义板件</strong><small>{cabinet?.freeform ? '自由层板 600×T×400 mm' : '300×18×300 mm'}</small></span>
               <Plus size={14} className="lib-add" />
             </button>
             {!cabinet?.freeform && solidCabinet && blockPicker}
             <button className="lib-item" data-add-pegboard disabled={!project || !solidCabinet}
-              onClick={() => addToSolid((id) => useStore.getState().addPegboard(id, targetBlockIdx), '请先选择普通柜体 / 画柜成品后再添加洞洞板')}>
+              onClick={() => beginSolidPlace({ kind: 'pegboard' }, '请先选择普通柜体 / 画柜成品后再添加洞洞板')}>
               <span className="lib-item-icon"><Grid3X3 size={17} /></span>
               <span className="lib-item-main"><strong>洞洞板（阵列圆孔）</strong><small>{solidCabinet ? '带真实通透圆孔 · 按分块大小自动适配挂在背板前' : '需要先选择普通柜体 / 画柜成品'}</small></span>
               <Plus size={14} className="lib-add" />
@@ -242,7 +259,7 @@ export function LibraryPanel() {
             <div className="lib-hint">
               {cabinet?.freeform
                 ? '自由拼装区没有柜体分块：请先选中普通柜体或画柜 / 手绘 / 异形成品，再添加门（可用「板件」自由拼装）'
-                : '点击门型添加到柜体空余分块：自动按分块宽高调整门板尺寸；支持左开 / 右开 / 上翻 / 下翻 / 玻璃门 / 推拉门'}
+                : '点击门型后进入「待放置」：不会自动放进门里；再点柜体内部的空格/格子才按那个格子宽高自动适配门板（内部隔板围成的格子也能识别）；支持左开 / 右开 / 上翻 / 下翻 / 玻璃门 / 推拉门'}
             </div>
             {!cabinet?.freeform && solidCabinet && (
               <div className="lib-group">
@@ -250,7 +267,7 @@ export function LibraryPanel() {
                 {blockPicker}
                 {DOOR_ADD_TYPES.map((d) => (
                   <button key={d.id} className="lib-item" data-add-door={d.id} disabled={!solidId}
-                    onClick={() => addToSolid((id) => useStore.getState().addDoor(id, { openDir: d.openDir, glass: d.glass }, targetBlockIdx), '请先选择普通柜体 / 画柜成品后再添加门')}>
+                    onClick={() => beginSolidPlace({ kind: 'door', openDir: d.openDir, glass: d.glass }, '请先选择普通柜体 / 画柜成品后再添加门')}>
                     <span className="lib-item-icon"><DoorOpen size={17} /></span>
                     <span className="lib-item-main"><strong>{d.name}</strong><small>{d.subtitle}</small></span>
                     <Plus size={14} className="lib-add" />
@@ -272,13 +289,13 @@ export function LibraryPanel() {
         )}
         {tab === 'drawer' && (
           <div className="lib-list">
-            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区不自动生成抽屉：可用「板件」拼抽屉，或用「五金」添加抽拉组件；也可新建成品柜再修改' : '点击「添加抽屉」按空余分块自动适配一个抽屉；也可修改整柜抽屉数量，点击已有抽屉可选中并拉出'}</div>
+            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区不自动生成抽屉：可用「板件」拼抽屉，或用「五金」添加抽拉组件；也可新建成品柜再修改' : '点击「添加抽屉」后进入「待放置」，不会自动出现抽屉；再点柜体里预留的空格/格子才按该格大小自动添加（内部隔板围成的格子也能识别）。放好后可拖蓝色手柄改大小、按住拖动挪位置；Esc 取消不留下抽屉'}</div>
             {!cabinet?.freeform && solidCabinet && (
               <div className="lib-group">
                 <div className="lib-group-title">添加抽屉 · 自动适配分块大小</div>
                 {blockPicker}
                 <button className="lib-item" data-add-drawer disabled={!solidId}
-                  onClick={() => addToSolid((id) => useStore.getState().addDrawer(id, targetBlockIdx), '请先选择普通柜体 / 画柜成品后再添加抽屉')}>
+                  onClick={() => beginSolidPlace({ kind: 'drawer' }, '请先选择普通柜体 / 画柜成品后再添加抽屉')}>
                   <span className="lib-item-icon"><PanelTop size={17} /></span>
                   <span className="lib-item-main"><strong>添加抽屉</strong><small>按分块宽高适配抽屉面板 + 自动生成抽屉侧板 / 底板</small></span>
                   <Plus size={14} className="lib-add" />
@@ -304,12 +321,12 @@ export function LibraryPanel() {
         )}
         {tab === 'hardware' && (
           <div className="lib-list">
-            <div className="lib-hint">点击添加五金组件；没有柜体时自动放进「自由拼装区」，也可对成品柜添加。「墙面收纳」含墙上置物篮 / 毛巾杆 / 挂钩排，可贴在工具栏「加板 → 模拟墙」或柜体背板上。带尺寸/型号的完整参数化型号请到「五金库」选择。</div>
+            <div className="lib-hint">点击五金后进入「待放置」（普通柜不会自动出现），再点柜体里的空格/格子才按格子位置与大小放置；自由拼装区直接添加。没有柜体时自动放进「自由拼装区」。「墙面收纳」含墙上置物篮 / 毛巾杆 / 挂钩排，可贴在工具栏「加板 → 模拟墙」或柜体背板上。带尺寸/型号的完整参数化型号请到「五金库」选择。</div>
             {['抽拉组件', '旋转五金', '金属支架', '墙面收纳', '猫具组件', '其他'].map((group) => (
               <div key={group} className="lib-group">
                 <div className="lib-group-title">{group}</div>
                 {HARDWARE_CATALOG.filter((h) => h.group === group).map((h) => (
-                  <button key={h.type} className="lib-item" disabled={!project} onClick={() => withTarget((id) => addHardware(id, h.type))}>
+                  <button key={h.type} className="lib-item" disabled={!project} onClick={() => beginHardwarePlace(h.type)}>
                     <span className="lib-item-icon"><Wrench size={16} /></span>
                     <span className="lib-item-main"><strong>{h.name}</strong></span>
                     <Plus size={14} className="lib-add" />
@@ -370,7 +387,7 @@ export function LibraryPanel() {
             <div className="lib-group">
               <div className="lib-group-title">单独添加猫具组件</div>
               {CAT_HARDWARE.map((h) => (
-                <button key={h.type} className="lib-item" disabled={!project} onClick={() => withTarget((id) => addHardware(id, h.type))}>
+                <button key={h.type} className="lib-item" disabled={!project} onClick={() => beginHardwarePlace(h.type)}>
                   <span className="lib-item-icon"><Cat size={15} /></span>
                   <span className="lib-item-main"><strong>{h.name}</strong><small>可拖动 / 调整尺寸</small></span>
                   <Plus size={14} className="lib-add" />
@@ -413,7 +430,7 @@ export function LibraryPanel() {
             <div className="lib-group">
               <div className="lib-group-title">单独添加金属支架</div>
               {METAL_HARDWARE.map((h) => (
-                <button key={h.type} className="lib-item" disabled={!project} onClick={() => withTarget((id) => addHardware(id, h.type))}>
+                <button key={h.type} className="lib-item" disabled={!project} onClick={() => beginHardwarePlace(h.type)}>
                   <span className="lib-item-icon"><Grip size={15} /></span>
                   <span className="lib-item-main"><strong>{h.name}</strong><small>可拖动 / 调整尺寸</small></span>
                   <Plus size={14} className="lib-add" />

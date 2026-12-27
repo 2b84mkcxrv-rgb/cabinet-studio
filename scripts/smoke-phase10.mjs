@@ -91,11 +91,19 @@ try {
   await page.locator('[data-comp-block]').selectOption({ index: 13 }) // 第 12 个空余分块（左下）
   await page.waitForTimeout(150)
   await page.locator('[data-add-drawer]').click()
-  await page.waitForTimeout(450)
+  await page.waitForTimeout(400)
+  // 新交互：点击「添加抽屉」只进入待放置（不自动出现），点上一步选中的分块格子才放置并按格大小适配
+  let ppDr = await st(page, () => window.__store.getState().penPlace)
+  assert(ppDr?.kind === 'drawer' && ppDr?.pending === true, `添加抽屉后应进入待放置：${JSON.stringify(ppDr)}`)
+  assert((await cabById(page, regId)).drawers.length === 0, '待放置抽屉不应自动出现在柜体里')
+  const drTarget = await blockPoint(12)
+  await page.mouse.click(drTarget.x, drTarget.y)
+  await page.waitForTimeout(520)
   cab = await cabById(page, regId)
   const dr = cab.drawers[cab.drawers.length - 1]
-  assert(dr, '添加抽屉失败')
-  assert(await st(page, () => window.__store.getState().penPlace?.kind === 'drawer'), '添加抽屉后未进入笔触放置状态')
+  assert(dr, '点空格后添加抽屉失败')
+  ppDr = await st(page, () => window.__store.getState().penPlace)
+  assert(ppDr?.kind === 'drawer' && ppDr?.id === dr.id && !ppDr?.pending, '点空格放置后应保持笔触放置状态且已创建抽屉')
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
   assert(await st(page, () => window.__store.getState().penPlace === null), 'Esc 未结束抽屉笔触放置')
@@ -169,15 +177,22 @@ try {
   await page.locator('[data-comp-block]').selectOption({ index: 1 })
   await page.waitForTimeout(150)
   await page.locator('[data-add-door="left"]').click()
-  await page.waitForTimeout(450)
+  await page.waitForTimeout(380)
+  // 新交互：点击门型只进入待放置（不自动出现），点上一步选中的分块格子（blockPoint(0)）才放置
+  const ppDoor0 = await st(page, () => window.__store.getState().penPlace)
+  assert(ppDoor0?.kind === 'door' && ppDoor0?.pending === true, `点击门型后应进入待放置：${JSON.stringify(ppDoor0)}`)
+  assert((await cabById(page, regId)).doors.length === doorsBefore, '待放置门板不应自动出现在柜体里')
+  const doorInitPt = await blockPoint(0)
+  await page.mouse.click(doorInitPt.x, doorInitPt.y)
+  await page.waitForTimeout(480)
   cab = await cabById(page, regId)
-  assert(cab.doors.length === doorsBefore + 1, '添加门板失败')
+  assert(cab.doors.length === doorsBefore + 1, '点空格后添加门板失败')
   const drNew = cab.doors[cab.doors.length - 1]
   const oldDoorPos = [...drNew.position]
   const oldDoorSize = [...drNew.size]
   const oldDoorName = drNew.name
   const pp = await st(page, () => window.__store.getState().penPlace)
-  assert(pp?.kind === 'door' && pp?.id === drNew.id, `添加门板后未进入笔触放置：${JSON.stringify(pp)}`)
+  assert(pp?.kind === 'door' && pp?.id === drNew.id && !pp?.pending, `点空格放置后未进入笔触放置：${JSON.stringify(pp)}`)
   assert(await page.locator('[data-pen-place-hint]').count() === 1, '笔触放置未显示提示条')
   // 点击另一个分块（中间偏右，第 7 个空余分块）
   const targetPt = await blockPoint(7)

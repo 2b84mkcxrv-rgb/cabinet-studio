@@ -1284,7 +1284,9 @@ export function View2D({ view }: Props) {
       </div>
       {penPlace && (
         <div className="pen-place-hint" data-pen-place-hint>
-          笔触放置：{penKindLabel(penPlace.kind)}——点哪个格子就按那个格子放置{penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '（板件 / 五金按格子适配大小与位置）' : '（按该格大小自动适配）'}；可连续点按换格子，拖蓝色手柄可调整大小，Esc 结束{view === 'front' || view === 'structure' ? '' : '（请切到正视图或 3D 视图点击）'}
+          {penPlace.pending
+            ? `待放置：${penKindLabel(penPlace.kind)}（尚未加入柜体）——点击柜内的空格/格子才按格子大小自动适配放置；Esc 取消${view === 'front' || view === 'structure' ? '' : '（请切到正视图或 3D 视图点击）'}`
+            : `笔触放置：${penKindLabel(penPlace.kind)}——点哪个格子就按那个格子放置${penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '（板件 / 五金按格子适配大小与位置）' : '（按该格大小自动适配）'}；可连续点按换格子，拖蓝色手柄可调整大小，Esc 结束${view === 'front' || view === 'structure' ? '' : '（请切到正视图或 3D 视图点击）'}`}
         </div>
       )}
     </div>
