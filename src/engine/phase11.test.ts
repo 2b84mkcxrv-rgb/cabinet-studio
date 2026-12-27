@@ -3,6 +3,7 @@ import type { Cabinet, Project } from '../types'
 import { CATALOG } from '../data/catalog'
 import { createCabinet, createFreeform, createProject, FREEFORM_SIZE } from '../data/factory'
 import { applyCutJobs } from './cut'
+import { cabinetBlocks } from './components'
 import { createFreeBoard } from './edit'
 
 // 单测环境（node）没有 indexedDB：把持久化层替换为空实现，避免模块加载时打开数据库
@@ -197,6 +198,53 @@ describe('笔触放置：自定义板件 / 基础五金（store）', () => {
     expect(now.penPlace?.id).toBe(hw.id)
     expect(now.selection).toEqual({ kind: 'hardware', id: hw.id })
     expect(now.toast).toContain('笔触放置')
+  })
+
+  it('参数化抽屉产品安装后进入笔触放置；placePenAt 换分块重算尺寸并保留产品型号与结构参数', () => {
+    const { cab } = freshProject()
+    const res = useStore.getState().addHardwareProduct(cab.id, 'hw-drawer-wood', { force: true }); if (!res.ok) console.log('FIT', JSON.stringify(res.fit));
+    expect(res.ok).toBe(true)
+    expect(res.kind).toBe('drawer')
+    const id = res.id!
+    let st = useStore.getState()
+    expect(st.penPlace).toEqual({ kind: 'drawer', cabinetId: cab.id, id })
+    expect(st.selection).toEqual({ kind: 'drawer', id })
+    let drawer = st.project!.cabinets[0].drawers.find((d) => d.id === id)!
+    expect(drawer.productId).toBe('hw-drawer-wood')
+    const before = {
+      sideThickness: drawer.sideThickness, bottomThickness: drawer.bottomThickness, backThickness: drawer.backThickness,
+      gap: drawer.gap, softClose: drawer.softClose, frontThickness: drawer.frontThickness,
+      panelCount: st.project!.cabinets[0].panels.length,
+    }
+    // 换到另一个分块：按落点分块适配尺寸 / 位置，同时保留产品型号与全部结构参数
+    const blocks = cabinetBlocks(st.project!.cabinets[0]).slice().sort((a, b) => b.y1 - a.y1)
+    const target = blocks.find((b) => b.h >= 120 && Math.abs(b.y0 - drawer.position[1]) > 20) ?? blocks[0]
+    const tx = (target.x0 + target.x1) / 2
+    const ty = (target.y0 + target.y1) / 2
+    expect(useStore.getState().placePenAt(cab.id, tx, ty)).toBe(true)
+    st = useStore.getState()
+    const cab2 = st.project!.cabinets[0]
+    drawer = cab2.drawers.find((d) => d.id === id)!
+    expect(cab2.drawers.filter((d) => d.id === id)).toHaveLength(1)
+    expect(drawer.productId).toBe('hw-drawer-wood')
+    expect(drawer.sideThickness).toBe(before.sideThickness)
+    expect(drawer.bottomThickness).toBe(before.bottomThickness)
+    expect(drawer.backThickness).toBe(before.backThickness)
+    expect(drawer.gap).toBe(before.gap)
+    expect(drawer.softClose).toBe(before.softClose)
+    expect(drawer.frontThickness).toBe(before.frontThickness)
+    expect(drawer.slideLength!).toBeLessThanOrEqual(drawer.size[2])
+    // 适配到目标分块：宽度接近分块宽（扣门缝），位置落在该分块内
+    expect(Math.abs(drawer.size[0] - (target.w - (drawer.gap ?? 3) * 2))).toBeLessThanOrEqual(2)
+    expect(drawer.position[0]).toBeGreaterThanOrEqual(target.x0 - 1)
+    expect(drawer.position[0]).toBeLessThanOrEqual(target.x1 + 1)
+    expect(drawer.position[1]).toBeGreaterThanOrEqual(target.y0 - 1)
+    expect(drawer.position[1]).toBeLessThanOrEqual(target.y1 + 1)
+    // 参数化抽屉由产品模型渲染，不额外生成普通抽屉板件
+    expect(cab2.panels.filter((p) => p.groupId === id)).toHaveLength(0)
+    expect(st.penPlace).toEqual({ kind: 'drawer', cabinetId: cab.id, id })
+    expect(st.selection).toEqual({ kind: 'drawer', id })
+    expect(st.toast).toContain('保留产品型号')
   })
 
   it('placePenAt 对已删除的笔触目标自动清除笔触状态', () => {

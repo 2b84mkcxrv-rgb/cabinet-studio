@@ -950,7 +950,25 @@ export const useStore = create<StudioState>((set, get) => ({
     if (pp.kind === 'drawer') {
       const old = cab.drawers.find((d) => d.id === pp.id)
       const gen = makeAddedDrawer(cab, block, pp.id, pp.nameIndex ?? cab.drawers.length + 1)
-      if (old) { gen.drawer.name = old.name; gen.drawer.extension = old.extension }
+      const isProduct = !!old?.productId
+      if (old) {
+        gen.drawer.name = old.name
+        gen.drawer.extension = old.extension
+        if (isProduct) {
+          // 参数化抽屉产品：按落点分块重算尺寸与位置，但完整保留产品型号与结构参数（侧板/底板/背板厚、间隙、滑轨、软关、饰面）
+          gen.drawer.productId = old.productId
+          gen.drawer.type = old.type
+          gen.drawer.softClose = old.softClose
+          gen.drawer.frontThickness = old.frontThickness
+          if (old.sideThickness !== undefined) gen.drawer.sideThickness = old.sideThickness
+          if (old.bottomThickness !== undefined) gen.drawer.bottomThickness = old.bottomThickness
+          if (old.backThickness !== undefined) gen.drawer.backThickness = old.backThickness
+          if (old.gap !== undefined) gen.drawer.gap = old.gap
+          if (old.slideLength !== undefined) gen.drawer.slideLength = Math.min(old.slideLength, gen.drawer.size[2])
+          if (old.color) gen.drawer.color = old.color
+        }
+      }
+      const addedPanels = isProduct ? [] : gen.panels
       const rmDoors = new Set(cover.doorIds)
       const rmDrawers = new Set(cover.drawerIds.filter((id) => id !== pp.id))
       const rmPanels = new Set(cab.panels.filter((p) => p.groupId === pp.id || (p.groupId && rmDrawers.has(p.groupId))).map((p) => p.id))
@@ -962,13 +980,14 @@ export const useStore = create<StudioState>((set, get) => ({
             ...c,
             doors: c.doors.filter((d) => !rmDoors.has(d.id)),
             drawers: [...c.drawers.filter((d) => d.id !== pp.id && !rmDrawers.has(d.id)), gen.drawer],
-            panels: [...c.panels.filter((p2) => !rmPanels.has(p2.id)), ...gen.panels],
+            panels: [...c.panels.filter((p2) => !rmPanels.has(p2.id)), ...addedPanels],
             removedIds: Array.from(new Set([...(c.removedIds ?? []), ...[...rmDoors, ...rmDrawers].filter(isGen)])),
           }
         }),
       }), { recalc: false })
       set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id: pp.id }, penPlace: { ...pp, cabinetId } })
-      st.showToast(`笔触放置：${gen.drawer.name} 已按分块 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${Math.round(gen.drawer.size[0])}×${Math.round(gen.drawer.size[1])}mm（继续点可换位置，点击它本身或 Esc 结束）`)
+      const modelNote = isProduct ? '（保留产品型号与结构参数）' : ''
+      st.showToast(`笔触放置：${gen.drawer.name} 已按分块 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${Math.round(gen.drawer.size[0])}×${Math.round(gen.drawer.size[1])}mm${modelNote}（继续点可换位置，点击它本身或 Esc 结束）`)
       setTimeout(() => get().showToast(null), 3000)
       return true
     }
@@ -1329,8 +1348,8 @@ export const useStore = create<StudioState>((set, get) => ({
         ...p,
         cabinets: p.cabinets.map((c) => c.id === cabinetId ? { ...c, drawers: [...c.drawers, drawer] } : c),
       }), { recalc: false })
-      set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id }, fitResult: !fit.ok || fit.warnings.length ? fit : null })
-      set({ toast: `已安装抽屉「${product.name}」（拉出 ${product.motion.range}mm）${!fit.ok ? '（已强制安装，保留适配提示）' : ''}：双击或点右侧「拉出抽屉」测试；再点一次收回` })
+      set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id }, penPlace: { kind: 'drawer', cabinetId, id }, fitResult: !fit.ok || fit.warnings.length ? fit : null })
+      set({ toast: `已安装抽屉「${product.name}」（拉出 ${product.motion.range}mm）${!fit.ok ? '（已强制安装，保留适配提示）' : ''}：点柜体任意分块可移到该处（按分块适配，Esc 结束）；双击或点右侧「拉出抽屉」测试` })
       setTimeout(() => get().showToast(null), 3200)
       return { ok: true, id, kind: 'drawer', fit }
     }

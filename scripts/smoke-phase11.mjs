@@ -407,6 +407,60 @@ try {
   log(`基础五金笔触放置：灯带移到 (${Math.round(hw2.position[0])}，${Math.round(hw2.position[1])})mm，可继续点按、Esc 结束 OK`)
 
   // ============================================================
+  // 6.5 参数化抽屉产品（普通木抽屉）：安装后同样按笔触放置；换分块按分块适配并保留产品型号与结构参数
+  // ============================================================
+  await st(page, () => { const s = window.__store.getState(); s.setView('front'); s.setTool('select'); s.setSelectScope('part') })
+  await page.waitForTimeout(300)
+  const drRes = await st(page, ([id]) => {
+    const s = window.__store.getState()
+    const r = s.addHardwareProduct(id, 'hw-drawer-wood', { force: true })
+    const st2 = window.__store.getState()
+    const c = st2.project.cabinets.find((x) => x.id === id)
+    const d = c.drawers.find((x) => x.id === r.id)
+    return {
+      ok: r.ok, kind: r.kind, id: r.id, pen: st2.penPlace, sel: st2.selection,
+      drawer: d ? { id: d.id, productId: d.productId, size: d.size, pos: d.position, sideT: d.sideThickness, bottomT: d.bottomThickness, backT: d.backThickness, gap: d.gap, slide: d.slideLength, soft: d.softClose, frontT: d.frontThickness } : null,
+      drawers: c.drawers.length, panels: c.panels.length,
+    }
+  }, [regId])
+  assert(drRes.ok && drRes.kind === 'drawer' && drRes.id && drRes.drawer, `参数化抽屉安装失败：${JSON.stringify(drRes)}`)
+  assert(drRes.drawer.productId === 'hw-drawer-wood', `参数化抽屉应带产品型号：${drRes.drawer.productId}`)
+  assert(drRes.pen?.kind === 'drawer' && drRes.pen?.id === drRes.id, `参数化抽屉安装后应进入笔触放置：${JSON.stringify(drRes.pen)}`)
+  assert(drRes.sel?.kind === 'drawer' && drRes.sel?.id === drRes.id, `参数化抽屉安装后应选中该抽屉：${JSON.stringify(drRes.sel)}`)
+  const bb5 = await page.locator(`#view2d-svg [data-part-id="${backId}"] rect`).first().boundingBox()
+  assert(bb5, '正视图背板不可见')
+  const drClick = { x: bb5.x + bb5.width * 0.5, y: bb5.y + bb5.height * 0.12 }
+  await page.mouse.click(drClick.x, drClick.y)
+  await page.waitForTimeout(500)
+  const drAfter = await st(page, ([id, did]) => {
+    const st2 = window.__store.getState()
+    const c = st2.project.cabinets.find((x) => x.id === id)
+    const d = c.drawers.find((x) => x.id === did)
+    return {
+      pen: st2.penPlace, sel: st2.selection, toast: st2.toast ?? '',
+      drawer: d ? { productId: d.productId, size: d.size, pos: d.position, sideT: d.sideThickness, bottomT: d.bottomThickness, backT: d.backThickness, gap: d.gap, slide: d.slideLength, soft: d.softClose, frontT: d.frontThickness } : null,
+      drawers: c.drawers.length, samePanels: c.panels.filter((p) => p.groupId === did).length,
+    }
+  }, [regId, drRes.id])
+  assert(drAfter.drawer, '笔触放置后参数化抽屉丢失')
+  const d0 = drRes.drawer
+  const d1 = drAfter.drawer
+  assert(drAfter.drawers === drRes.drawers, `笔触放置参数化抽屉不应复制：${drRes.drawers} → ${drAfter.drawers}`)
+  assert(d1.productId === 'hw-drawer-wood', `笔触移动后丢了产品型号：${d1.productId}`)
+  assert(d1.sideT === d0.sideT && d1.bottomT === d0.bottomT && d1.backT === d0.backT && d1.gap === d0.gap && d1.soft === d0.soft && d1.frontT === d0.frontT, `笔触移动后结构参数丢失：${JSON.stringify(d0)} → ${JSON.stringify(d1)}`)
+  assert(Math.abs(d1.pos[0] - d0.pos[0]) > 5 || Math.abs(d1.pos[1] - d0.pos[1]) > 20, `参数化抽屉未移到点击分块：${d0.pos} → ${d1.pos}`)
+  assert(d1.pos[1] > d0.pos[1] + 20, `点击柜内上方，抽屉应移到上方分块：${d0.pos} → ${d1.pos}`)
+  assert(drAfter.samePanels === 0, `参数化抽屉由产品模型渲染，不应生成普通抽屉板件：${drAfter.samePanels}`)
+  assert(d1.slide <= d1.size[2] + 0.01, `滑轨长度不应超过抽盒深度：${d1.slide} / ${d1.size[2]}`)
+  assert(drAfter.pen?.kind === 'drawer' && drAfter.pen?.id === drRes.id, '参数化抽屉笔触放置后应保持可继续点按')
+  assert(drAfter.sel?.kind === 'drawer' && drAfter.sel?.id === drRes.id, '参数化抽屉笔触放置后应保持选中')
+  assert(drAfter.toast.includes('笔触放置') && drAfter.toast.includes('保留产品型号'), `参数化抽屉笔触提示异常：${drAfter.toast}`)
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  assert(await st(page, () => window.__store.getState().penPlace === null), 'Esc 未结束参数化抽屉笔触放置')
+  log(`参数化抽屉笔触放置：普通木抽屉移到上方分块 (${Math.round(d1.pos[0])}，${Math.round(d1.pos[1])})mm，按分块适配 ${Math.round(d1.size[0])}×${Math.round(d1.size[1])}mm，保留型号与结构参数 OK`)
+
+  // ============================================================
   // 7. 3D 视图：加板按住拖动按笔触生成；切割叠加层可用
   // ============================================================
   await st(page, () => { const s = window.__store.getState(); s.setTool('select') })
