@@ -586,6 +586,8 @@ export function View2D({ view }: Props) {
   ) => {
     e.stopPropagation()
     e.preventDefault()
+    // 开始拖手柄调大小：先结束笔触放置，避免松手后的点击又把组件按笔触挪走
+    if (useStore.getState().penPlace) useStore.getState().cancelPenPlace()
     dragRef.current = {
       type: 'part', cabinetId: cabinet.id, kind, id, axis, sign, view,
       bounds: { minX: bounds.minX, minY: bounds.minY },
@@ -641,10 +643,15 @@ export function View2D({ view }: Props) {
     if (tool !== 'add') return
     if (view === 'outline') return
     if (e.target instanceof Element && e.target.closest('.annotation')) return
-    const cab = project.cabinets.find((c) => c.id === selectedCabinetId) ?? project.cabinets.find((c) => !c.freeform)
-    if ((view === 'front' || view === 'structure') && cab && !cab.freeform && (addKind === 'shelf' || addKind === 'divider')) {
+    const [sxMm, syMm] = clientToMm(e.clientX, e.clientY, bounds)
+    // 只有从普通柜体正面内部起笔的层板 / 竖隔板才走「画线分柜」；在柜外空白处起笔按笔触实际长度生成自由板件
+    const inRegular = [...project.cabinets].reverse().find((c) => {
+      if (c.freeform || Math.abs(c.rotationY) > 1e-3) return false
+      return sxMm >= c.position[0] && sxMm <= c.position[0] + c.width && syMm >= c.position[1] && syMm <= c.position[1] + c.height
+    })
+    if ((view === 'front' || view === 'structure') && inRegular && (addKind === 'shelf' || addKind === 'divider')) {
       divideRef.current = {
-        cabinetId: cab.id, bounds: { minX: bounds.minX, minY: bounds.minY },
+        cabinetId: inRegular.id, bounds: { minX: bounds.minX, minY: bounds.minY },
         startMm: clientToMm(e.clientX, e.clientY, bounds), startClientX: e.clientX, startClientY: e.clientY, moved: false,
       }
       return
@@ -661,30 +668,42 @@ export function View2D({ view }: Props) {
   const handleAddClick = (e: React.MouseEvent<SVGSVGElement>) => {
     if (tool !== 'add') return
     if (view === 'outline') return
-    const cab = project.cabinets.find((c) => c.id === selectedCabinetId) ?? project.cabinets[0]
     e.stopPropagation()
     e.preventDefault()
     const [mmX, mmY] = clientToMm(e.clientX, e.clientY, bounds)
-    // 背景板 / 自由拼装区 / 还没有柜体：都按世界坐标放到自由拼装区（没有自由区时自动创建）
-    if (!cab || cab.freeform || addKind === 'board' || addKind === 'wall') {
-      addFreeBoard(addKind, drawingToFreeWorld(mmX, mmY), { keepTool: true })
+    // 点在普通柜体正面范围内：生成柜内层板 / 隔板（嵌入柜内）；其它位置：按笔触落点生成自由板件
+    const inside = (view === 'front' || view === 'structure') ? [...project.cabinets].reverse().find((c) => {
+      if (c.freeform || Math.abs(c.rotationY) > 1e-3) return false
+      return mmX >= c.position[0] && mmX <= c.position[0] + c.width && mmY >= c.position[1] && mmY <= c.position[1] + c.height
+    }) : undefined
+    if (inside && addKind !== 'board' && addKind !== 'wall') {
+      addBoardAt(inside.id, addKind, { x: mmX - inside.position[0], y: inside.position[1] + inside.height - mmY })
       return
     }
-    if (view === 'front' || view === 'structure') {
-      addBoardAt(cab.id, addKind, { x: mmX - cab.position[0], y: cab.position[1] + cab.height - mmY })
-    } else if (isSideView(view)) {
-      addBoardAt(cab.id, addKind, { y: cab.position[1] + cab.height - mmY })
-    } else if (view === 'top') {
-      addBoardAt(cab.id, addKind, { x: mmX - cab.position[0] })
+    const sel = project.cabinets.find((c) => c.id === selectedCabinetId)
+    if (!inside && (isSideView(view) || view === 'top') && sel && !sel.freeform && addKind !== 'board' && addKind !== 'wall' && Math.abs(sel.rotationY) <= 1e-3) {
+      if (isSideView(view)) addBoardAt(sel.id, addKind, { y: sel.position[1] + sel.height - mmY })
+      else addBoardAt(sel.id, addKind, { x: mmX - sel.position[0] })
+      return
     }
+    addFreeBoard(addKind, drawingToFreeWorld(mmX, mmY), { keepTool: true })
   }
 
   /** 移动工具：在 2D 图纸平面内按住拖动板件 / 门板 / 五金（当前视图两个可见轴） */
   const startMove = (
     e: React.PointerEvent<SVGElement>, c: Cabinet, kind: Part2DKind, id: string, position: Vec3,
   ) => {
-    if (tool !== 'move') return
+    // 移动工具直接拖；选择工具（组件作用域、非轮廓图）也可直接按住拖动组件移动，松手不移动时照常点击选中
+    const canSelectDrag = tool === 'select' && selectScope === 'part' && view !== 'outline'
+    if (tool !== 'move' && !canSelectDrag) return
+    // 笔触放置进行中：点击（含点中已放好的组件本身）优先按笔触放到点击格子，不能开始拖动
+    if (useStore.getState().penPlace) return
     e.stopPropagation()
+    if (canSelectDrag) {
+      const st = useStore.getState()
+      st.selectCabinet(c.id)
+      st.selectPart({ kind, id })
+    }
     dragRef.current = {
       type: 'move', cabinetId: c.id, kind, id, view,
       bounds: { minX: bounds.minX, minY: bounds.minY },
@@ -788,50 +807,49 @@ export function View2D({ view }: Props) {
         }}
         onClickCapture={(e) => {
           if (suppressClickRef.current) { suppressClickRef.current = false; return }
-          if (penPlace) {
-            const tEl = e.target instanceof Element ? e.target.closest('[data-part-id],[data-drawer-id],[data-door-id]') : null
-            const ownHit = !!tEl && (
-              tEl.getAttribute('data-part-id') === penPlace.id ||
-              tEl.getAttribute('data-drawer-id') === penPlace.id ||
-              tEl.getAttribute('data-door-id') === penPlace.id
-            )
-            if (ownHit) {
-              // 点击已经放好的组件本身：确认放置并结束笔触模式，交给后面的正常选择逻辑（可直接选中 / 拖动）
-              cancelPenPlace()
-            } else {
-              e.stopPropagation(); e.preventDefault()
-              if (view !== 'front' && view !== 'structure') {
-                useStore.getState().showToast('笔触放置：请切到正视图或 3D 视图，再点击柜体上的位置')
-                setTimeout(() => useStore.getState().showToast(null), 2600)
-                return
-              }
-              const [mmX, mmY] = clientToMm(e.clientX, e.clientY, bounds)
-              const freePlace = penPlace.kind === 'board' || penPlace.kind === 'hardware'
-              let cab: Cabinet | undefined
-              if (freePlace) {
-                // 板件 / 五金笔触属于添加时所在柜体（自由拼装区或普通柜）：直接放回该柜体，避免自由区与普通柜坐标重叠时判错
-                cab = project.cabinets.find((c) => c.id === penPlace.cabinetId)
-                if (!cab) {
-                  cab = [...project.cabinets].reverse().find((c) => {
-                    if (Math.abs(c.rotationY) > 1e-3) return false
-                    const cw = c.freeform ? FREEFORM_SIZE : c.width
-                    const ch = c.freeform ? FREEFORM_SIZE : c.height
-                    return mmX >= c.position[0] && mmX <= c.position[0] + cw && mmY >= c.position[1] && mmY <= c.position[1] + ch
-                  })
-                }
-              } else {
-                const hit = [...project.cabinets].reverse().find((c) => {
-                  if (Math.abs(c.rotationY) > 1e-3 || c.freeform) return false
-                  return mmX >= c.position[0] && mmX <= c.position[0] + c.width && mmY >= c.position[1] && mmY <= c.position[1] + c.height
-                })
-                cab = hit ?? project.cabinets.find((c) => c.id === selectedCabinetId && !c.freeform)
-              }
-              if (cab) {
-                const chh = cab.freeform ? FREEFORM_SIZE : cab.height
-                placePenAt(cab.id, mmX - cab.position[0], cab.position[1] + chh - mmY)
-              }
+          const livePen = useStore.getState().penPlace
+          if (livePen) {
+            const tEl = e.target instanceof Element ? e.target : null
+            // 点在缩放 / 移动手柄上：结束笔触放置，交给手柄调整大小
+            if (tEl && tEl.closest('.resize-handles')) { cancelPenPlace(); return }
+            if (tEl && tEl.closest('.annotation')) return
+            e.stopPropagation(); e.preventDefault()
+            if (view !== 'front' && view !== 'structure') {
+              useStore.getState().showToast('笔触放置：请切到正视图或 3D 视图，再点击柜体上的格子')
+              setTimeout(() => useStore.getState().showToast(null), 2600)
               return
             }
+            const [mmX, mmY] = clientToMm(e.clientX, e.clientY, bounds)
+            const freePlace = livePen.kind === 'board' || livePen.kind === 'hardware'
+            let cab: Cabinet | undefined
+            if (freePlace) {
+              // 板件 / 五金笔触属于添加时所在柜体（自由拼装区或普通柜）：直接放回该柜体，避免自由区与普通柜坐标重叠时判错
+              cab = project.cabinets.find((c) => c.id === livePen.cabinetId)
+              if (!cab) {
+                cab = [...project.cabinets].reverse().find((c) => {
+                  if (Math.abs(c.rotationY) > 1e-3) return false
+                  const cw = c.freeform ? FREEFORM_SIZE : c.width
+                  const ch = c.freeform ? FREEFORM_SIZE : c.height
+                  return mmX >= c.position[0] && mmX <= c.position[0] + cw && mmY >= c.position[1] && mmY <= c.position[1] + ch
+                })
+              }
+            } else {
+              // 门 / 抽屉 / 洞洞板：点在哪个柜体的格子上就放到哪个柜体（点已放好的组件本身也按点击处重新适配，不再取消笔触）
+              cab = [...project.cabinets].reverse().find((c) => {
+                if (Math.abs(c.rotationY) > 1e-3 || c.freeform) return false
+                return mmX >= c.position[0] && mmX <= c.position[0] + c.width && mmY >= c.position[1] && mmY <= c.position[1] + c.height
+              })
+              if (!cab) {
+                useStore.getState().showToast('笔触放置：请点击柜体内部的格子（Esc 结束）')
+                setTimeout(() => useStore.getState().showToast(null), 2400)
+                return
+              }
+            }
+            if (cab) {
+              const chh = cab.freeform ? FREEFORM_SIZE : cab.height
+              placePenAt(cab.id, mmX - cab.position[0], cab.position[1] + chh - mmY)
+            }
+            return
           }
           if (tool === 'cut') { e.stopPropagation(); e.preventDefault(); return }
           if (tool === 'add') handleAddClick(e)
@@ -923,8 +941,9 @@ export function View2D({ view }: Props) {
             const syp = (view === 'top' ? c.position[2] : c.position[1])
             const [rx, ry] = toSvg(sxp + r.x, syp + r.y)
             const dm = findMaterial(project.materials, d.materialId)
-            // 实心门板不透明显示，保证 2D 颜色与所选颜色一致；玻璃门按材质透明度透出内部结构
-            const doorOpacity = dm.opacity < 1 ? Math.max(0.35, dm.opacity + 0.25) : 1
+            const isGlassDoor = !!d.glass || dm.opacity < 1
+            // 实心门板不透明显示，保证 2D 颜色与所选颜色一致；玻璃门半透明透出内部结构
+            const doorOpacity = isGlassDoor ? Math.max(0.28, Math.min(0.55, dm.opacity)) : 1
             const isSel = selection?.kind === 'door' && selection.id === d.id
             // 异形/弧形门板：俯视图/轮廓图按真实门板轮廓绘制
             const doorPoly = d.shapePoints && d.shapePoints.length >= 3 && (view === 'top' || view === 'outline') && d.extrudeAxis === 'y' && Math.abs(d.rotation[1]) < 1e-4
@@ -946,7 +965,19 @@ export function View2D({ view }: Props) {
               })
               : null
             const hasPoly = !!(facePoly || doorPoly)
-            return <g key={d.id} data-door-id={d.id} data-open={d.isOpen ? '1' : '0'} data-door-shape={hasPoly ? 'polygon' : 'rect'} data-door-openings={d.openings?.length ?? 0} onPointerDown={(e) => startMove(e, c, 'door', d.id, d.position)} onClick={(e) => pickPart(c, e, 'door', d.id)}
+            // 开合工具下双击 / 单击玻璃门：如果点击处后面有抽屉，优先打开 / 关闭该抽屉；点框格或空白处才开关玻璃门
+            const glassPassThrough = (e: React.MouseEvent): boolean => {
+              if (!(tool === 'openclose' && isGlassDoor && faceView && e.detail < 2)) return false
+              const [mx, my] = clientToMm(e.clientX, e.clientY, bounds)
+              const lx = mx - c.position[0]
+              const ly = c.position[1] + c.height - my
+              const under = [...c.drawers].reverse().find((dr) => dr.visible && Math.abs(lx - dr.position[0]) <= dr.size[0] / 2 && Math.abs(ly - dr.position[1]) <= dr.size[1] / 2)
+              if (!under) return false
+              e.stopPropagation()
+              toggleDrawer(c.id, under.id)
+              return true
+            }
+            return <g key={d.id} data-door-id={d.id} data-open={d.isOpen ? '1' : '0'} data-door-shape={hasPoly ? 'polygon' : 'rect'} data-door-openings={d.openings?.length ?? 0} data-glass={isGlassDoor ? '1' : '0'} onPointerDown={(e) => startMove(e, c, 'door', d.id, d.position)} onClick={(e) => { if (glassPassThrough(e)) return; pickPart(c, e, 'door', d.id) }}
               onDoubleClick={(e) => {
                 e.stopPropagation()
                 if (tool === 'add' || tool === 'cut' || tool === 'openclose') return
@@ -959,8 +990,28 @@ export function View2D({ view }: Props) {
                   ? <polygon points={doorPoly} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />
                   : <rect x={rx} y={ry} width={r.w} height={r.h} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />}
               {openingEls}
-              {!hasPoly && <line x1={rx} y1={ry + r.h / 2} x2={rx + r.w} y2={ry + r.h / 2} stroke="#7c8794" strokeWidth="0.6" />}
-              <text x={rx + r.w / 2} y={ry + fs * 1.05} textAnchor="middle" fontSize={fs * 0.78} fill="#33506e">门{i + 1}{d.isOpen ? ' · 已打开' : ''}</text>
+              {isGlassDoor && !hasPoly && faceView && (() => {
+                // 玻璃门可见框格：外框 + 十字中梃 + 上下横档，透明玻璃也能一眼看出是一扇门
+                const fw = Math.max(2.4, Math.min(r.w, r.h) * 0.075)
+                const mw = Math.max(1.6, fw * 0.5)
+                const fc = '#8a6f4d'
+                return (
+                  <g className="glass-door-frame" data-glass-frame="1" pointerEvents="none">
+                    <rect x={rx} y={ry} width={r.w} height={r.h} fill="none" stroke={fc} strokeWidth={fw} rx={1} />
+                    {r.w > fs * 3 && <line x1={rx + r.w / 2} y1={ry + fw / 2} x2={rx + r.w / 2} y2={ry + r.h - fw / 2} stroke={fc} strokeWidth={mw} />}
+                    {r.h > fs * 3 && <line x1={rx + fw / 2} y1={ry + r.h / 2} x2={rx + r.w - fw / 2} y2={ry + r.h / 2} stroke={fc} strokeWidth={mw} />}
+                    {r.w > fs * 4.5 && r.h > fs * 4.5 && (
+                      <>
+                        <line x1={rx + fw} y1={ry + r.h / 4} x2={rx + r.w - fw} y2={ry + r.h / 4} stroke={fc} strokeWidth={mw * 0.75} opacity={0.85} />
+                        <line x1={rx + fw} y1={ry + (r.h * 3) / 4} x2={rx + r.w - fw} y2={ry + (r.h * 3) / 4} stroke={fc} strokeWidth={mw * 0.75} opacity={0.85} />
+                      </>
+                    )}
+                    <rect x={rx + fw * 0.6} y={ry + fw * 0.6} width={Math.max(1, r.w - fw * 1.2)} height={Math.max(1, r.h - fw * 1.2)} fill="none" stroke="#f2e8d5" strokeWidth={Math.max(0.8, fw * 0.22)} opacity={0.65} />
+                  </g>
+                )
+              })()}
+              {!hasPoly && !isGlassDoor && <line x1={rx} y1={ry + r.h / 2} x2={rx + r.w} y2={ry + r.h / 2} stroke="#7c8794" strokeWidth="0.6" />}
+              <text x={rx + r.w / 2} y={ry + fs * 1.05} textAnchor="middle" fontSize={fs * 0.78} fill="#33506e">{isGlassDoor ? '玻璃门' : '门'}{i + 1}{d.isOpen ? ' · 已打开' : ''}</text>
               {isSel && (overlayHandles.push(<g key={`dh-${d.id}`}>{partHandles(c, 'door', d.id, d.size, d.position, { x: rx, y: ry, w: r.w, h: r.h })}</g>), null)}
             </g>
           })
@@ -974,7 +1025,7 @@ export function View2D({ view }: Props) {
             const [rx, ry] = toSvg(sxp + x, syp + y)
             const isSel = selection?.kind === 'hardware' && selection.id === h.id
             return (
-              <g key={h.id} data-part-id={h.id} data-part-kind="hardware" onPointerDown={(e) => startMove(e, c, 'hardware', h.id, h.position)} onClick={(e) => pickPart(c, e, 'hardware', h.id)}
+              <g key={h.id} data-part-id={h.id} data-part-kind="hardware" pointerEvents={tool === 'openclose' ? 'none' : undefined} onPointerDown={(e) => startMove(e, c, 'hardware', h.id, h.position)} onClick={(e) => { if (tool === 'openclose') return; pickPart(c, e, 'hardware', h.id) }}
                 onDoubleClick={(e) => {
                   e.stopPropagation()
                   if (tool === 'add' || tool === 'cut' || tool === 'openclose') return
@@ -1009,7 +1060,7 @@ export function View2D({ view }: Props) {
             const anchorPt = anchor ? projectAnnotation(anchor) : null
             const showLeader = anchorPt && Math.hypot(anchorPt[0] - lx, anchorPt[1] - ly) > f * 0.9
             return (
-              <g key={a.id} className="annotation" data-annotation-id={a.id} style={{ cursor: 'pointer' }}
+              <g key={a.id} className="annotation" data-annotation-id={a.id} pointerEvents={tool === 'openclose' ? 'none' : undefined} style={{ cursor: 'pointer' }}
                 onClick={(e) => {
                   e.stopPropagation()
                   if (tool === 'cut' || tool === 'add') return
@@ -1057,8 +1108,10 @@ export function View2D({ view }: Props) {
             : basePanels
           const shownPanels = sideScoped.filter((p) => view !== 'top' || p.extrudeAxis === 'y' || p.kind === 'bottom' || p.kind === 'top')
           const drawerEls = !isSideView(view) && !hideForCut ? c.drawers.map((d) => {
+            const opened = d.extension > 0
+            const shiftOut = view === 'top' && opened ? d.extension : 0
             const r = view === 'top'
-              ? { x: d.position[0] - d.size[0] / 2, y: d.position[2] - d.size[2] / 2, w: d.size[0], h: d.size[2] }
+              ? { x: d.position[0] - d.size[0] / 2, y: d.position[2] - d.size[2] / 2 + shiftOut, w: d.size[0], h: d.size[2] }
               : { x: d.position[0] - d.size[0] / 2, y: c.height - (d.position[1] + d.size[1] / 2), w: d.size[0], h: d.size[1] }
             const sxpD = c.position[0]
             const sypD = view === 'top' ? c.position[2] : c.position[1]
@@ -1067,7 +1120,7 @@ export function View2D({ view }: Props) {
             const dMat = findMaterial(project.materials, frontPanel?.materialId ?? d.materialId)
             const isDrawerSel = selection?.kind === 'drawer' && selection.id === d.id
             return (
-              <g key={`drawer-${d.id}`} data-drawer-id={d.id} data-part-id={frontPanel?.id ?? d.id} data-part-kind="drawer" className="svg-part"
+              <g key={`drawer-${d.id}`} data-drawer-id={d.id} data-part-id={frontPanel?.id ?? d.id} data-part-kind="drawer" data-open={opened ? '1' : '0'} className="svg-part"
                 onPointerDown={(e) => startMove(e, c, 'drawer', d.id, d.position)}
                 onClick={(e) => pickPart(c, e, 'drawer', d.id)}
                 onDoubleClick={(e) => {
@@ -1078,9 +1131,16 @@ export function View2D({ view }: Props) {
                   openPartEditor(c, 'drawer', d.id)
                 }}>
                 <rect x={dRx} y={dRy} width={Math.max(4, r.w)} height={Math.max(4, r.h)} fill={dMat.color}
-                  stroke={isDrawerSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : '#6f7b88')} strokeWidth={isDrawerSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={d.visible ? 1 : 0.25} />
-                {view !== 'top' && r.h > fs * 1.2 && <line x1={dRx + r.w * 0.22} y1={dRy + r.h * 0.5} x2={dRx + r.w * 0.78} y2={dRy + r.h * 0.5} stroke="#5b6b7b" strokeWidth={Math.max(0.8, fs * 0.05)} pointerEvents="none" />}
-                {view === 'structure' && r.w > fs * 6 && <text x={dRx + r.w / 2} y={dRy + r.h / 2 + fs * 0.26} textAnchor="middle" fontSize={fs * 0.66} fill="#3a3a3a" pointerEvents="none">{d.name}</text>}
+                  stroke={isDrawerSel || opened || tool === 'openclose' ? '#2f7de1' : '#6f7b88'} strokeDasharray={opened ? '6 4' : undefined}
+                  strokeWidth={isDrawerSel ? 2.2 : opened ? 1.8 : (tool === 'openclose' ? 1.4 : 1)} opacity={d.visible ? 1 : 0.25} />
+                {opened && <rect x={dRx} y={dRy} width={Math.max(4, r.w)} height={Math.max(4, r.h)} fill="#2f7de1" fillOpacity={0.08} pointerEvents="none" />}
+                {view !== 'top' && r.h > fs * 1.2 && !opened && <line x1={dRx + r.w * 0.22} y1={dRy + r.h * 0.5} x2={dRx + r.w * 0.78} y2={dRy + r.h * 0.5} stroke="#5b6b7b" strokeWidth={Math.max(0.8, fs * 0.05)} pointerEvents="none" />}
+                {opened && view !== 'top' && r.w > fs * 3.2 && (
+                  <text x={dRx + Math.max(4, r.w) - fs * 0.35} y={dRy + fs * 0.95} textAnchor="end" fontSize={fs * 0.62} fontWeight={700} fill="#1d4ed8" pointerEvents="none">已拉出 {Math.round(d.extension)}mm</text>
+                )}
+                {(view === 'structure' || opened) && r.w > fs * 5 && r.h > fs * 1.6 && (
+                  <text x={dRx + r.w / 2} y={view === 'structure' ? dRy + r.h / 2 + fs * 0.26 : dRy + r.h - fs * 0.45} textAnchor="middle" fontSize={fs * 0.66} fill={opened ? '#1d4ed8' : '#3a3a3a'} fontWeight={opened ? 700 : 400} pointerEvents="none">{d.name}{opened ? ' · 已打开' : ''}</text>
+                )}
                 {isDrawerSel && (overlayHandles.push(<g key={`drh-${d.id}`}>{partHandles(c, 'drawer', d.id, d.size, d.position, { x: dRx, y: dRy, w: r.w, h: r.h })}</g>), null)}
               </g>
             )
@@ -1088,10 +1148,12 @@ export function View2D({ view }: Props) {
           const selectedPanel = undefined
           const selectedDoor = undefined
           void selectedPanel; void selectedDoor; void av
+          // 开合工具下把抽屉提到门板之上：双击门板覆盖处的抽屉也能直接拉出 / 收回（抽屉不会被门板挡住点不到）
+          const drawersAboveDoors = tool === 'openclose' && (view === 'front' || view === 'structure') && showDoors && !hideForCut
           return (
             <g key={c.id} onClick={() => selectCabinet(c.id)}>
               {shownPanels.map((p, i) => drawPart(p, p.id + i, isSideView(view) && !c.freeform && p.kind !== sideP))}
-              {drawerEls}
+              {drawersAboveDoors ? null : drawerEls}
               {view === 'outline' && !c.freeform && (
                 <g>
                   <polygon points={flattenContour(c.outline, c.contour?.segs, 16).map(([x, z]) => toSvg(c.position[0] + x, c.position[2] + z).join(',')).join(' ')}
@@ -1110,6 +1172,7 @@ export function View2D({ view }: Props) {
                 </g>
               )}
               {!isSideView(view) && view !== 'top' && view !== 'outline' && showDoors && !hideForCut && doorRects}
+              {drawersAboveDoors ? drawerEls : null}
               {view !== 'outline' && !isSideView(view) && !hideForCut && hwRects}
               {(selectScope === 'whole' || !selection) && isSelected && view !== 'outline' && !c.freeform && (overlayHandles.push(<g key={`ch-${c.id}`}>{cabinetHandles(c, cabinetRectSvg())}</g>), null)}
               {isSelected && !c.freeform && settings?.dimensionsVisible !== false && view === 'front' && (
@@ -1221,7 +1284,7 @@ export function View2D({ view }: Props) {
       </div>
       {penPlace && (
         <div className="pen-place-hint" data-pen-place-hint>
-          笔触放置：{penKindLabel(penPlace.kind)}——点柜体上的位置按笔触放置{penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '（移到点击处）' : '（按该处分块大小自动适配）'}；点击它本身或 Esc 结束{view === 'front' || view === 'structure' ? '' : '（请切到正视图或 3D 视图点击）'}
+          笔触放置：{penKindLabel(penPlace.kind)}——点哪个格子就按那个格子放置{penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '（板件 / 五金按格子适配大小与位置）' : '（按该格大小自动适配）'}；可连续点按换格子，拖蓝色手柄可调整大小，Esc 结束{view === 'front' || view === 'structure' ? '' : '（请切到正视图或 3D 视图点击）'}
         </div>
       )}
     </div>

@@ -90,22 +90,12 @@ function sortBlocks(blocks: CabinetBlock[]): CabinetBlock[] {
   return [...blocks].sort((a, b) => b.y1 - a.y1 || a.x0 - b.x0 || a.y0 - b.y0 || a.x1 - b.x1)
 }
 
-/** 把内部分割线（中心线 ± 半板厚）换算成净空区间 */
-function clearSpans(lo: number, hi: number, cuts: Array<{ pos: number; half: number }>): Array<[number, number]> {
-  const sorted = [...cuts].sort((a, b) => a.pos - b.pos)
-  const out: Array<[number, number]> = []
-  let cur = lo
-  for (const c of sorted) {
-    const a = Math.max(lo, c.pos - c.half)
-    const b = Math.min(hi, c.pos + c.half)
-    if (a - cur >= MIN_BLOCK) out.push([cur, a])
-    cur = Math.max(cur, b)
-  }
-  if (hi - cur >= MIN_BLOCK) out.push([cur, hi])
-  return out
-}
-
-/** 从普通规则柜体的板件位置推导内部分块（竖隔板切列、层板切行，均扣除板厚取净空） */
+/**
+ * 从普通规则柜体的板件位置推导内部分块（棋盘式局部切割）：
+ * - 竖隔板只在它自己的高度范围内切分左右；
+ * - 层板只在它自己横跨的宽度范围内切分上下——**中间没有层板的地方就是一个完整柜隔**，不会被其它列的层板误切开；
+ * - 切割均扣除板厚取净空，切出的碎条（< MIN_BLOCK）忽略不参与切分。
+ */
 function regularBlocks(cabinet: Cabinet): CabinetBlock[] {
   const W = cabinet.width
   const H = cabinet.height
@@ -125,28 +115,57 @@ function regularBlocks(cabinet: Cabinet): CabinetBlock[] {
   const y1 = Math.max(y0 + MIN_BLOCK, topY)
   if (right - left < MIN_BLOCK || y1 - y0 < MIN_BLOCK) return [makeBlock(0, 0, Math.max(40, W), Math.max(40, H), cabinet)]
 
-  const xCuts: Array<{ pos: number; half: number }> = []
+  // 竖隔板：pos=中心 x，half=半厚，[lo,hi]=该隔板的实际高度范围
+  const vCuts: Array<{ pos: number; half: number; lo: number; hi: number }> = []
   for (const p of cabinet.panels) {
     if (p.kind !== 'divider' || !rot0(p.rotation)) continue
     if (p.size[1] < 100 || p.size[0] > 80) continue
     const x = p.position[0]
-    if (x > left + 40 && x < right - 40) xCuts.push({ pos: x, half: Math.max(0, p.size[0] / 2) })
+    if (x <= left + 20 || x >= right - 20) continue
+    vCuts.push({ pos: x, half: Math.max(0, p.size[0] / 2), lo: p.position[1] - p.size[1] / 2, hi: p.position[1] + p.size[1] / 2 })
   }
-  const yCuts: Array<{ pos: number; half: number }> = []
+  // 层板：pos=中心 y，half=半厚，[lo,hi]=该层板的实际横向范围
+  const hCuts: Array<{ pos: number; half: number; lo: number; hi: number }> = []
   for (const p of cabinet.panels) {
     if (!['fixedShelf', 'adjustableShelf'].includes(p.kind) || !rot0(p.rotation)) continue
     if (p.size[0] < p.size[1] * 2 || p.size[2] < p.size[1] * 2) continue
     const y = p.position[1]
-    if (y > y0 + 40 && y < y1 - 40) yCuts.push({ pos: y, half: Math.max(0, p.size[1] / 2) })
+    if (y <= y0 + 20 || y >= y1 - 20) continue
+    hCuts.push({ pos: y, half: Math.max(0, p.size[1] / 2), lo: p.position[0] - p.size[0] / 2, hi: p.position[0] + p.size[0] / 2 })
   }
-  const xSpans = clearSpans(left, right, xCuts)
-  const ySpans = clearSpans(y0, y1, yCuts)
-  const out: CabinetBlock[] = []
-  for (const [ax0, ax1] of xSpans) {
-    for (const [ay0, ay1] of ySpans) {
-      out.push(makeBlock(ax0, ay0, ax1, ay1, cabinet))
+
+  const overlapLen = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0))
+  const rects: Array<[number, number, number, number]> = []
+  const split = (x0: number, ry0: number, x1: number, ry1: number, depth: number) => {
+    if (depth > 16) { rects.push([x0, ry0, x1, ry1]); return }
+    // 先看竖隔板：隔板在本区域高度方向覆盖 ≥60% 才把本区域切分成左右两列
+    const v = vCuts.find((c) => {
+      if (c.pos <= x0 + 10 || c.pos >= x1 - 10) return false
+      if (c.pos - c.half - x0 < MIN_BLOCK || x1 - (c.pos + c.half) < MIN_BLOCK) return false
+      return overlapLen(c.lo, c.hi, ry0, ry1) >= (ry1 - ry0) * 0.6
+    })
+    if (v) {
+      split(x0, ry0, v.pos - v.half, ry1, depth + 1)
+      split(v.pos + v.half, ry0, x1, ry1, depth + 1)
+      return
     }
+    // 再看层板：层板在本区域横向覆盖 ≥60% 才把本区域切分成上下两格（没层板就是一整格）
+    const h = hCuts.find((c) => {
+      if (c.pos <= ry0 + 10 || c.pos >= ry1 - 10) return false
+      if (c.pos - c.half - ry0 < MIN_BLOCK || ry1 - (c.pos + c.half) < MIN_BLOCK) return false
+      return overlapLen(c.lo, c.hi, x0, x1) >= (x1 - x0) * 0.6
+    })
+    if (h) {
+      split(x0, ry0, x1, h.pos - h.half, depth + 1)
+      split(x0, h.pos + h.half, x1, ry1, depth + 1)
+      return
+    }
+    rects.push([x0, ry0, x1, ry1])
   }
+  split(left, y0, right, y1, 0)
+  const out = rects
+    .filter(([a, b, c, d]) => c - a >= MIN_BLOCK && d - b >= MIN_BLOCK)
+    .map(([a, b, c, d]) => makeBlock(a, b, c, d, cabinet))
   if (!out.length) return [makeBlock(left, y0, right, y1, cabinet)]
   return out
 }

@@ -360,7 +360,11 @@ try {
   let cp = cab.panels.find((p) => p.id === customP.id)
   const expX = (t1.x - bb3.x) / bb3.width * cab.width
   const expY = (bb3.y + bb3.height - t1.y) / bb3.height * cab.height
-  assert(Math.abs(cp.position[0] - expX) <= 30 && Math.abs(cp.position[1] - expY) <= 30, `自定义板件未移到点击位置：期望≈(${Math.round(expX)},${Math.round(expY)}) 实际(${Math.round(cp.position[0])},${Math.round(cp.position[1])})`)
+  // 点柜内左下 → 落在左侧大格（18..891 → 宽 873，中心 454.5）：板件按格子铺满该格宽度、居中，高度放在点击处
+  assert(Math.abs(cp.size[0] - 873) <= 12, `自定义板件应按点击处格子铺满宽度（≈873）：实际 ${cp.size[0]}`)
+  assert(Math.abs(cp.position[0] - 454.5) <= 12, `自定义板件应居中于点击处格子（≈454.5）：实际 ${Math.round(cp.position[0])}`)
+  assert(Math.abs(cp.position[1] - expY) <= 30, `自定义板件高度应放在点击处：期望≈${Math.round(expY)} 实际 ${Math.round(cp.position[1])}`)
+  void expX
   pp = await st(page, () => window.__store.getState().penPlace)
   assert(pp?.kind === 'board' && pp?.id === customP.id, '笔触放置后应保持笔触状态可继续点按换位置')
   log(`自定义板件笔触放置：点击后移到 (${Math.round(cp.position[0])}，${Math.round(cp.position[1])})mm OK`)
@@ -370,16 +374,27 @@ try {
   await page.waitForTimeout(450)
   const cp2 = (await cabById(page, regId)).panels.find((p) => p.id === customP.id)
   assert(Math.abs(cp2.position[0] - cp.position[0]) > 20 || Math.abs(cp2.position[1] - cp.position[1]) > 20, '笔触放置再点另一处未移动')
+  // 换到右列格子：宽度 / 居中位置随格子重新适配
+  assert(Math.abs(cp2.size[0] - 873) <= 12 && cp2.position[0] > 900, `自定义板件换到右列应按右侧格子适配：${cp2.size[0]} / x=${cp2.position[0]}`)
   assert((await cabById(page, regId)).panels.length === panelsBefore + 1, '笔触放置换位置不应复制多块板件')
-  // 点击它本身：结束笔触放置并选中该板件
+  // 点击它本身：笔触仍在（按点击处所在格子重新适配），不取消、不复制
   const selfBox = await page.locator(`#view2d-svg [data-part-id="${customP.id}"] rect`).first().boundingBox()
   assert(selfBox, '自定义板件在 2D 中不可见')
   await page.mouse.click(selfBox.x + selfBox.width / 2, selfBox.y + Math.max(1.2, selfBox.height / 2))
   await page.waitForTimeout(450)
   let stNow = await st(page, () => window.__store.getState())
-  assert(stNow.penPlace === null, `点击板件自身后应结束笔触放置：${JSON.stringify(stNow.penPlace)}`)
+  assert(stNow.penPlace?.kind === 'board' && stNow.penPlace?.id === customP.id, `点击板件自身后应保持笔触放置（按格子继续适配）：${JSON.stringify(stNow.penPlace)}`)
   assert(stNow.selection?.kind === 'panel' && stNow.selection?.id === customP.id, `点击板件自身后应选中该板件：${JSON.stringify(stNow.selection)}`)
-  log('自定义板件笔触放置：继续点可换位置且不复制；点击板件自身结束笔触并选中 OK')
+  assert(stNow.project.cabinets.find((c) => c.id === regId).panels.length === panelsBefore + 1, '点击板件自身不应复制板件')
+  const cpSelf = stNow.project.cabinets.find((c) => c.id === regId).panels.find((p) => p.id === customP.id)
+  assert(cpSelf.size[0] >= 300, `板件按点击格子适配宽度异常：${cpSelf.size[0]}`)
+  // Esc 结束笔触，选中保留
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(300)
+  stNow = await st(page, () => window.__store.getState())
+  assert(stNow.penPlace === null, 'Esc 未结束板件笔触放置')
+  assert(stNow.selection?.kind === 'panel' && stNow.selection?.id === customP.id, 'Esc 结束笔触后应保留选中该板件')
+  log('自定义板件笔触放置：继续点按格子重新适配且不复制；点击自身不取消；Esc 结束并保留选中 OK')
 
   // 基础五金（灯带）笔触放置
   await tab(page, '五金')
@@ -397,9 +412,11 @@ try {
   await page.mouse.click(ht.x, ht.y)
   await page.waitForTimeout(450)
   const hw2 = (await cabById(page, regId)).hardware.find((h) => h.id === hw.id)
-  const hExpX = (ht.x - bb3.x) / bb3.width * cab.width
   const hExpY = (bb3.y + bb3.height - ht.y) / bb3.height * cab.height
-  assert(Math.abs(hw2.position[0] - hExpX) <= 35 && Math.abs(hw2.position[1] - hExpY) <= 35, `五金未移到点击位置：期望≈(${Math.round(hExpX)},${Math.round(hExpY)}) 实际(${Math.round(hw2.position[0])},${Math.round(hw2.position[1])})`)
+  // 默认衣柜点击处位于左列格子（约 x 18..891）：通长灯带按格子居中（≈454.5）并铺满格子宽（≈873）
+  assert(Math.abs(hw2.position[0] - 454.5) <= 12, `通长灯带应按格子居中放置：期望≈454.5 实际 ${Math.round(hw2.position[0])}`)
+  assert(Math.abs(hw2.position[1] - hExpY) <= 35, `五金高度应放在点击处：期望≈${Math.round(hExpY)} 实际 ${Math.round(hw2.position[1])}`)
+  assert(Math.abs(hw2.size[0] - 873) <= 12, `通长灯带长度应铺满点击处格子宽（≈873）：实际 ${Math.round(hw2.size[0])}`)
   assert((await st(page, () => window.__store.getState().penPlace?.id)) === hw.id, '五金笔触放置后应保持可继续点按')
   await page.keyboard.press('Escape')
   await page.waitForTimeout(300)

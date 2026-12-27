@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Cabinet, Project } from '../types'
+import type { Cabinet, Project, Vec3 } from '../types'
 import { CATALOG } from '../data/catalog'
 import { createCabinet, createFreeform, createProject, FREEFORM_SIZE } from '../data/factory'
 import { applyCutJobs } from './cut'
-import { cabinetBlocks } from './components'
+import { blockAtPoint, cabinetBlocks } from './components'
 import { createFreeBoard } from './edit'
 
 // 单测环境（node）没有 indexedDB：把持久化层替换为空实现，避免模块加载时打开数据库
@@ -110,30 +110,39 @@ describe('笔触放置：自定义板件 / 基础五金（store）', () => {
     expect(panel.size).toEqual([300, 18, 300])
     expect(st1.selection).toEqual({ kind: 'panel', id: pp!.id })
 
-    // 点左下位置：板件中心移到点击处（x/y 按尺寸夹在柜内）
+    // 点柜内左下：按点击处格子适配（宽度铺满该格、x 居中于该格，y 放在点击高度）
+    const blk1 = blockAtPoint(cabinetBlocks(cab), 200, 300)!
+    expect(blk1).toBeTruthy()
     expect(st1.placePenAt(cab.id, 200, 300)).toBe(true)
     let p2 = useStore.getState().project!.cabinets[0].panels.find((p) => p.id === pp!.id)!
-    expect(p2.position[0]).toBe(200)
+    expect(p2.position[0]).toBeCloseTo((blk1.x0 + blk1.x1) / 2, 1)
     expect(p2.position[1]).toBe(300)
+    expect(p2.size[0]).toBeCloseTo(blk1.w, 1)
+    expect(p2.size[1]).toBe(18)
     expect(p2.customized).toBe(true)
     let st2 = useStore.getState()
     expect(st2.penPlace?.id).toBe(pp!.id)
     expect(st2.selection).toEqual({ kind: 'panel', id: pp!.id })
     expect(st2.toast).toContain('笔触放置')
+    expect(st2.toast).toContain('按格子')
 
-    // 再点另一处：继续移动同一块板件（不新建）
+    // 再点另一个格子：继续移动同一块板件（不新建），宽高按新格子重新适配
+    const blk2 = blockAtPoint(cabinetBlocks(cab), 600, 1200)!
+    expect(blk2).toBeTruthy()
     const countBefore = st2.project!.cabinets[0].panels.length
     expect(useStore.getState().placePenAt(cab.id, 600, 1200)).toBe(true)
     p2 = useStore.getState().project!.cabinets[0].panels.find((p) => p.id === pp!.id)!
-    expect(p2.position[0]).toBe(600)
+    expect(p2.position[0]).toBeCloseTo((blk2.x0 + blk2.x1) / 2, 1)
     expect(p2.position[1]).toBe(1200)
+    expect(p2.size[0]).toBeCloseTo(blk2.w, 1)
     expect(useStore.getState().project!.cabinets[0].panels.length).toBe(countBefore)
 
-    // 点到柜外：按板件尺寸夹在柜体范围内
-    expect(useStore.getState().placePenAt(cab.id, -500, 99999)).toBe(true)
+    // 点到柜外很远（不在任何格子里）：不移动，提示点柜体内部格子
+    const posBefore = [...p2.position]
+    expect(useStore.getState().placePenAt(cab.id, -500, 99999)).toBe(false)
     p2 = useStore.getState().project!.cabinets[0].panels.find((p) => p.id === pp!.id)!
-    expect(p2.position[0]).toBe(150) // 300 / 2
-    expect(p2.position[1]).toBe(cab.height - 9) // height - 18 / 2
+    expect(p2.position).toEqual(posBefore)
+    expect(useStore.getState().toast ?? '').toContain('格')
 
     // Esc 结束笔触
     useStore.getState().cancelPenPlace()
@@ -189,11 +198,15 @@ describe('笔触放置：自定义板件 / 基础五金（store）', () => {
     expect(st.penPlace).toEqual({ kind: 'hardware', cabinetId: cab.id, id: hw.id })
     expect(st.selection).toEqual({ kind: 'hardware', id: hw.id })
     const oldPos = [...hw.position]
+    const blkHw = blockAtPoint(cabinetBlocks(cab), 300, 1500)!
+    expect(blkHw).toBeTruthy()
     expect(st.placePenAt(cab.id, 300, 1500)).toBe(true)
     const now = useStore.getState()
     const hw2 = now.project!.cabinets[0].hardware.find((h) => h.id === hw.id)!
-    expect(hw2.position[0]).toBe(300)
+    // 灯带属于通长五金：长度铺满点击处格子宽度并居中于该格，高度放在点击处
+    expect(hw2.position[0]).toBeCloseTo((blkHw.x0 + blkHw.x1) / 2, 1)
     expect(hw2.position[1]).toBe(1500)
+    expect(hw2.size[0]).toBeCloseTo(blkHw.w, 1)
     expect(hw2.position[2]).toBe(oldPos[2])
     expect(now.penPlace?.id).toBe(hw.id)
     expect(now.selection).toEqual({ kind: 'hardware', id: hw.id })
@@ -254,5 +267,95 @@ describe('笔触放置：自定义板件 / 基础五金（store）', () => {
     useStore.getState().removePanel(cab.id, id)
     expect(useStore.getState().placePenAt(cab.id, 200, 200)).toBe(false)
     expect(useStore.getState().penPlace).toBeNull()
+  })
+})
+
+describe('格子识别（棋盘式局部切割）与组件按格子适配', () => {
+  const asymmetric = (): Cabinet => {
+    const c = wardrobe()
+    c.panels = c.panels.map((p) => {
+      if (p.kind === 'divider') return { ...p, position: [600, p.position[1], p.position[2]] as Vec3 }
+      // 层板只留在左列（宽 573、中心 304.5）
+      if (p.kind === 'fixedShelf' || p.kind === 'adjustableShelf') return { ...p, size: [573, p.size[1], p.size[2]] as Vec3, position: [304.5, p.position[1], p.position[2]] as Vec3 }
+      return p
+    })
+    return c
+  }
+
+  it('非对称柜：竖隔板右侧没有层板 → 右列整列就是一个大柜隔；左列才按层板分成多格', () => {
+    const c = asymmetric()
+    const blocks = cabinetBlocks(c)
+    const right = blocks.filter((b) => b.x0 >= 600)
+    expect(right).toHaveLength(1)
+    expect(right[0].w).toBeCloseTo(1173, 0)
+    expect(right[0].h).toBeGreaterThan(2300) // 右列没有层板：整列一块，不被左列层板切碎
+    const left = blocks.filter((b) => b.x1 <= 600)
+    expect(left.length).toBeGreaterThanOrEqual(4) // 左列被三层板分成多格
+    expect(left.every((b) => Math.abs(b.w - 573) < 1)).toBe(true)
+    expect(left.every((b) => b.h < 1000)).toBe(true)
+    // 中间没有层板的右列中部，点击命中的是整列大格
+    const hit = blockAtPoint(blocks, 1200, 1300)!
+    expect(hit.x0).toBeGreaterThanOrEqual(609 - 1)
+    expect(hit.h).toBeGreaterThan(2300)
+    // 左列同一高度命中的是带层板的小格
+    const hitL = blockAtPoint(blocks, 304.5, 1300)!
+    expect(hitL.w).toBeCloseTo(573, 0)
+    expect(hitL.h).toBeLessThan(600)
+  })
+
+  it('笔触放置门板 / 参数化抽屉：点右列大格 → 按整列大格适配；点左列小格 → 按小格适配', () => {
+    vi.useFakeTimers()
+    const project = createProject('phase12-blocks')
+    const cab = asymmetric()
+    project.cabinets = [cab]
+    useStore.setState({ project, selectedCabinetId: cab.id, selection: null, penPlace: null, tool: 'select', selectScope: 'part', history: [], future: [] })
+    const blocks = cabinetBlocks(cab)
+    const big = blockAtPoint(blocks, 1200, 1300)!
+    const small = blockAtPoint(blocks, 304.5, 1300)!
+    // 添加门：默认按最大空余块放好（右列大格）
+    useStore.getState().addDoor(cab.id, { openDir: 'left' })
+    let st = useStore.getState()
+    const doorId = st.penPlace!.id!
+    let door = st.project!.cabinets[0].doors.find((d) => d.id === doorId)!
+    expect(st.penPlace?.kind).toBe('door')
+    // 点左列小格：门按小格适配
+    expect(st.placePenAt(cab.id, 304.5, 1300)).toBe(true)
+    st = useStore.getState()
+    door = st.project!.cabinets[0].doors.find((d) => d.id === doorId)!
+    expect(Math.abs(door.size[0] - (small.w - (cab.doorGap ?? 3) * 2))).toBeLessThanOrEqual(2)
+    expect(Math.abs(door.size[1] - (small.h - (cab.doorGap ?? 3) * 2))).toBeLessThanOrEqual(2)
+    expect(door.position[0]).toBeCloseTo((small.x0 + small.x1) / 2, 0)
+    expect(door.position[1]).toBeCloseTo((small.y0 + small.y1) / 2, 0)
+    // 再点右列大格：同一扇门按整列大格适配（不新建、不取消笔触）
+    expect(st.placePenAt(cab.id, 1200, 1300)).toBe(true)
+    st = useStore.getState()
+    door = st.project!.cabinets[0].doors.find((d) => d.id === doorId)!
+    expect(st.project!.cabinets[0].doors.filter((d) => d.id === doorId)).toHaveLength(1)
+    expect(Math.abs(door.size[0] - (big.w - (cab.doorGap ?? 3) * 2))).toBeLessThanOrEqual(2)
+    expect(Math.abs(door.size[1] - (big.h - (cab.doorGap ?? 3) * 2))).toBeLessThanOrEqual(2)
+    expect(door.position[1]).toBeCloseTo((big.y0 + big.y1) / 2, 0)
+    expect(st.penPlace?.id).toBe(doorId)
+    useStore.getState().cancelPenPlace()
+    vi.useRealTimers()
+  })
+
+  it('参数化抽屉自由改尺寸：保留产品型号，滑轨长度不超过新抽盒深度', () => {
+    vi.useFakeTimers()
+    const { cab } = freshProject()
+    const res = useStore.getState().addHardwareProduct(cab.id, 'hw-drawer-wood', { force: true })
+    expect(res.ok).toBe(true)
+    const id = res.id!
+    const d0 = useStore.getState().project!.cabinets[0].drawers.find((d) => d.id === id)!
+    expect(d0.slideLength!).toBeGreaterThan(0)
+    useStore.getState().liveUpdatePartSize(cab.id, 'drawer', id, { size: [500, 200, 120] as Vec3, position: [300, 300, 100] as Vec3 })
+    const d1 = useStore.getState().project!.cabinets[0].drawers.find((d) => d.id === id)!
+    expect(d1.productId).toBe('hw-drawer-wood')
+    expect(d1.size).toEqual([500, 200, 120])
+    expect(d1.slideLength!).toBeLessThanOrEqual(120)
+    expect(d1.sideThickness).toBe(d0.sideThickness)
+    expect(d1.bottomThickness).toBe(d0.bottomThickness)
+    expect(d1.backThickness).toBe(d0.backThickness)
+    expect(d1.customized).toBe(true)
+    vi.useRealTimers()
   })
 })

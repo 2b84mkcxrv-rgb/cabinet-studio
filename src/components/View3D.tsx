@@ -453,12 +453,36 @@ function DoorMesh({ door, materials, wireframe, selected, onSelect, cabinet }: P
           )}
           {selected && <Edges color="#4da3ff" threshold={15} />}
         </mesh>
-        {door.glass && (
-          <mesh position={[0, 0, 0]}>
-            <boxGeometry args={[w, h, t * 0.9]} />
-            <meshBasicMaterial color="#b9d4de" wireframe transparent opacity={0.35} />
-          </mesh>
-        )}
+        {door.glass && (() => {
+          // 玻璃门可见框格：与 2D 一致的木色边框 + 十字中梃（高门再加两道横档），装在可开合的门轴上跟随旋转
+          const fw = Math.max(0.024, Math.min(0.065, Math.min(w, h) * 0.075))
+          const cross = Math.max(0.016, fw * 0.5)
+          const ft = Math.max(t * 1.04, 0.026)
+          const fm = { color: '#8a6f4d', roughness: 0.5, metalness: 0.05 }
+          const innerW = Math.max(0.01, w - fw * 2)
+          const innerH = Math.max(0.01, h - fw * 2)
+          const bars: Array<[number, number, number, number]> = [
+            [0, h / 2 - fw / 2, w, fw],
+            [0, -h / 2 + fw / 2, w, fw],
+            [-w / 2 + fw / 2, 0, fw, innerH],
+            [w / 2 - fw / 2, 0, fw, innerH],
+            [0, 0, cross, innerH],
+            [0, 0, innerW, cross],
+          ]
+          if (h > 1.15) {
+            bars.push([0, h / 4, innerW, cross * 0.8], [0, -h / 4, innerW, cross * 0.8])
+          }
+          return (
+            <group position={isVertical ? [0, h / 2, 0] : [hingeSign * w / 2, 0, 0]}>
+              {bars.map(([x, y, bw, bh], bi) => (
+                <mesh key={bi} position={[x, y, 0]} castShadow>
+                  <boxGeometry args={[Math.max(0.008, bw), Math.max(0.008, bh), ft]} />
+                  <meshStandardMaterial {...fm} wireframe={wireframe} />
+                </mesh>
+              ))}
+            </group>
+          )
+        })()}
       </group>
     </group>
   )
@@ -1263,7 +1287,16 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
     if (s.tool === 'openclose') {
       const detail = ((e.nativeEvent as MouseEvent | undefined)?.detail) ?? 1
       if (detail >= 2) return
-      if (kind === 'door') s.toggleDoor(cabinet.id, id)
+      if (kind === 'door') {
+        // 关门状态下点在门板表面时，若点击位置背后有抽屉（门板盖在抽屉外面），优先开合该抽屉（与 2D 一致：抽屉总能在开合工具下打开）
+        const door = cabinet.doors.find((d) => d.id === id)
+        if (door && !door.isOpen) {
+          const lp = worldToCabinetLocal(cabinet, e.point)
+          const under = [...cabinet.drawers].reverse().find((dr) => dr.visible && Math.abs(lp[0] - dr.position[0]) <= dr.size[0] / 2 + 4 && Math.abs(lp[1] - dr.position[1]) <= dr.size[1] / 2 + 4)
+          if (under) { s.toggleDrawer(cabinet.id, under.id); return }
+        }
+        s.toggleDoor(cabinet.id, id)
+      }
       else if (kind === 'drawer') s.toggleDrawer(cabinet.id, id)
       return
     }
@@ -1560,11 +1593,7 @@ export function View3D() {
     if (!ray) return
     const pp = s.penPlace
     const hit = pickPanelAlongRay(project.cabinets, ray)
-    // 点击已经放好的组件本身：确认放置并结束笔触模式
-    if (hit && pp.kind !== 'hardware' && pp.kind !== 'door' && (hit.panel.id === pp.id || hit.panel.groupId === pp.id)) {
-      s.cancelPenPlace()
-      return
-    }
+    // 笔触放置：点哪里就按那个格子放哪里（点组件本身也按点击处重新适配，不再取消笔触；Esc / 切工具结束）
     let cab = hit?.cabinet
     let point: THREE.Vector3 | undefined = hit?.point
     const freeKind = pp.kind === 'board' || pp.kind === 'hardware'
@@ -1587,9 +1616,17 @@ export function View3D() {
       if (c2 && ground) { cab = c2; point = ground }
     }
     if (!cab || !point) {
-      s.showToast('笔触放置：请点击柜体表面上的位置')
-      setTimeout(() => s.showToast(null), 2000)
+      s.showToast('笔触放置：请点击柜体内部的格子（Esc 结束）')
+      setTimeout(() => s.showToast(null), 2200)
       return
+    }
+    if (pp.kind === 'door' || pp.kind === 'drawer' || pp.kind === 'pegboard') {
+      const lc = worldToCabinetLocal(cab, point)
+      if (lc[0] < 0 || lc[0] > cab.width || lc[1] < 0 || lc[1] > cab.height) {
+        s.showToast('笔触放置：请点击柜体内部的格子（Esc 结束）')
+        setTimeout(() => s.showToast(null), 2200)
+        return
+      }
     }
     const local = worldToCabinetLocal(cab, point)
     s.placePenAt(cab.id, local[0], local[1])
@@ -1635,9 +1672,19 @@ export function View3D() {
     const hit = pickPanelAlongRay(project.cabinets, ray)
     const start = hit ? hit.point.clone() : rayGround(ray)
     if (!start) return
+    const kind = s.addKind
     const viewDir = new THREE.Vector3()
     cameraRef.current.getWorldDirection(viewDir)
-    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(viewDir, start)
+    // 拖动平面与要生成的板件同面：层板用水平面（经过起点的 y），竖板 / 背景板 / 模拟墙用竖直面（经过起点的 z），
+    // 这样鼠标拖动笔触的起止屏幕上和生成的板件边缘重合，画多长就显示多长；视角太贴近该平面时回退为朝向相机的平面
+    let plane: THREE.Plane
+    if (kind === 'shelf' && Math.abs(ray.direction.y) > 0.06) {
+      plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -start.y)
+    } else if ((kind === 'divider' || kind === 'board' || kind === 'wall') && Math.abs(ray.direction.z) > 0.1) {
+      plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -start.z)
+    } else {
+      plane = new THREE.Plane().setFromNormalAndCoplanarPoint(viewDir, start)
+    }
     addDragRef.current = { start, plane, sx: e.clientX, sy: e.clientY, moved: false }
   }
 
@@ -1685,7 +1732,7 @@ export function View3D() {
     : undefined
 
   const helpText = penPlace
-    ? `笔触放置：点击柜体上的位置，${penKindLabel(penPlace.kind)}${penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '移到点击处' : '按落点分块自动适配'}（点击它本身或 Esc 结束）`
+    ? `笔触放置：点哪个格子就按那个格子放置（${penKindLabel(penPlace.kind)}${penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '按格子适配大小与位置' : '按落点格子自动适配'}）；可连续点按换格子，Esc 结束`
     : tool === 'cut'
     ? '切割：按住划直线（自动吸附水平 / 竖直，按当前视角选择切面），松开把该位置的板件整块一分为二、切后两块可分别选中（门板/抽屉临时隐藏，方便切内部板件）'
     : tool === 'add'
@@ -1737,7 +1784,7 @@ export function View3D() {
         <div className="add-overlay" data-add-overlay onPointerDown={onAddDown} onPointerMove={onAddMove} onPointerUp={onAddUp}
           onPointerCancel={() => { addDragRef.current = null; setAddPreview(null) }} role="presentation">
           <div className="add-overlay-hint">
-            点任意位置放置{kindLabel} · 点柜体内部自动嵌入柜内{addKind === 'board' || addKind === 'wall' ? '' : '（层板 / 竖隔板）'} · 按住拖动画多长板件就多长
+            点任意位置放置{kindLabel} · 点柜体内部自动嵌入柜内{addKind === 'board' || addKind === 'wall' ? '' : '（层板 / 竖隔板）'} · 按住拖动按笔触长度生成，画多长就显示多长
           </div>
           {addPreview && (
             <svg className="cut-overlay-svg">
@@ -1752,7 +1799,7 @@ export function View3D() {
       {penPlace && tool !== 'cut' && (
         <div className="pen-overlay" data-pen-overlay onPointerDown={onPenDown} role="presentation">
           <div className="pen-overlay-hint">
-            笔触放置：点击柜体上的位置，{penKindLabel(penPlace.kind)}{penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '移到点击处' : '按落点分块自动适配'} · 点击它本身或 Esc 结束
+            笔触放置：点哪个格子就按那个格子放置（{penKindLabel(penPlace.kind)}{penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '按格子适配大小与位置' : '按落点格子自动适配'}）· 可连续点按换格子 · Esc 结束
           </div>
         </div>
       )}
