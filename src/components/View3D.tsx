@@ -307,20 +307,60 @@ interface PartProps {
 }
 
 /**
- * 双击部件：任意成品柜（普通柜体 / 画柜 / 手绘 / 异形）的板件都直接进入板件组件编辑
- * （改形状 / 尺寸、画线切割、选择保留部分或全部保留拆分多块），不再强制跳回画柜编辑器；
- * 门板 / 抽屉双击切换开合，五金双击选中。柜体专属编辑器请用属性面板按钮或在 2D 双击柜体名称进入。
+ * 双击部件：
+ * - 开合工具：双击门板 / 抽屉切换打开 / 关闭（单击已按 detail 判断切换一次，这里不重复切换）
+ * - 选择 / 移动 / 旋转：板件 → 板件笔触编辑；门板 / 抽屉 / 五金 → 选中并进入编辑界面（不再切换开合）
  */
 function handlePartDoubleClick(cabinetId: string, part: { kind: 'panel' | 'door' | 'drawer' | 'hardware'; id?: string }) {
   const s = useStore.getState()
   if (s.tool === 'add' || s.tool === 'cut') return
   if (!part.id) return
-  // 门板 / 抽屉：任何工具（含开合工具）双击都切换开合；开合工具下板件不进入编辑
-  if (part.kind === 'door') { s.toggleDoor(cabinetId, part.id); return }
-  if (part.kind === 'drawer') { s.toggleDrawer(cabinetId, part.id); return }
   if (s.tool === 'openclose') return
-  if (part.kind === 'panel') s.openBoardCut(cabinetId, part.id)
-  else if (part.kind === 'hardware') { s.selectCabinet(cabinetId); s.selectPart({ kind: 'hardware', id: part.id }) }
+  if (part.kind === 'panel') { s.openBoardCut(cabinetId, part.id); return }
+  const cab = s.project?.cabinets.find((c) => c.id === cabinetId)
+  const selectAndEdit = (kind: 'door' | 'drawer' | 'hardware') => {
+    s.selectCabinet(cabinetId)
+    if (s.selectScope === 'part') s.selectPart({ kind, id: part.id! })
+    if (!cab || cab.sketch || cab.drawn || cab.freeform) {
+      const st = useStore.getState()
+      st.showToast(cab?.freeform ? '自由拼装区：已在右侧属性面板选中该部件，可直接编辑' : '已选中该部件，可在右侧属性面板编辑；重新进入画柜 / 手绘编辑请双击柜体名称')
+      setTimeout(() => useStore.getState().showToast(null), 2600)
+      return
+    }
+    s.openCabinetEditor(cabinetId)
+  }
+  if (part.kind === 'door' || part.kind === 'drawer') { selectAndEdit(part.kind); return }
+  selectAndEdit('hardware')
+}
+
+function penKindLabel(kind: 'door' | 'drawer' | 'pegboard' | 'hardware' | 'board'): string {
+  return kind === 'door' ? '门板' : kind === 'drawer' ? '抽屉' : kind === 'pegboard' ? '洞洞板' : kind === 'hardware' ? '五金' : '板件'
+}
+
+/** 3D 笔触加板：按世界起止点计算自由板件尺寸与中心（笔触画多长板件就多长） */
+function strokeBoard3D(kind: AddBoardKind, a: THREE.Vector3, b: THREE.Vector3, step: number, thickness: number): { size: Vec3; center: Vec3 } {
+  const T = Math.max(6, thickness)
+  const S = (v: number) => (step > 0 ? Math.round(v / step) * step : Math.round(v))
+  const ax = a.x * 1000, ay = a.y * 1000, az = a.z * 1000
+  const bx = b.x * 1000, by = b.y * 1000, bz = b.z * 1000
+  const dx = Math.abs(bx - ax), dy = Math.abs(by - ay), dz = Math.abs(bz - az)
+  const cx = (ax + bx) / 2, cy = (ay + by) / 2, cz = (az + bz) / 2
+  const clampY = (h: number, y: number) => Math.max(h / 2, Math.min(FREEFORM_SIZE - h / 2, y))
+  const round = (v: number, min = 60) => Math.max(min, S(v))
+  if (kind === 'shelf') {
+    if (dx >= dz && dx >= 60) return { size: [round(dx), T, 400], center: [S(cx), clampY(T, ay + T / 2), S(az)] }
+    if (dz >= 60) return { size: [600, T, round(dz)], center: [S(ax), clampY(T, ay + T / 2), S(cz)] }
+    return { size: [600, T, 400], center: [S(ax), clampY(T, ay + T / 2), S(az)] }
+  }
+  if (kind === 'divider') {
+    const h = dy >= 80 ? round(dy, 120) : 800
+    const d = dz >= 80 ? round(dz, 100) : 400
+    return { size: [T, h, d], center: [S(ax), dy >= 80 ? clampY(h, S(cy)) : clampY(h, 400), dz >= 80 ? S(cz) : S(az + 200)] }
+  }
+  const isWall = kind === 'wall'
+  const w = dx >= 80 ? round(dx, isWall ? 160 : 80) : (isWall ? 2400 : 1200)
+  const h = dy >= 80 ? round(dy, isWall ? 160 : 80) : (isWall ? 2200 : 1500)
+  return { size: [w, h, isWall ? Math.max(20, T + 22) : T], center: [dx >= 80 ? S(cx) : S(ax), dy >= 80 ? clampY(h, S(cy)) : clampY(h, h / 2), S(az)] }
 }
 
 function PanelMesh({ panel, materials, wireframe, selected, onSelect, startDrag, cabinet }: PartProps & { panel: Panel; materials: Material[] }) {
@@ -1221,6 +1261,8 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
       return
     }
     if (s.tool === 'openclose') {
+      const detail = ((e.nativeEvent as MouseEvent | undefined)?.detail) ?? 1
+      if (detail >= 2) return
       if (kind === 'door') s.toggleDoor(cabinet.id, id)
       else if (kind === 'drawer') s.toggleDrawer(cabinet.id, id)
       return
@@ -1255,7 +1297,7 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
         <PanelMesh key={p.id} cabinet={cabinet} panel={p} materials={materials} wireframe={wireframe}
           selected={selection?.id === p.id} onSelect={onSelectPart('panel', p.id)} startDrag={startDrag} />
       ))}
-      {cabinet.drawers.map((d) => (
+      {tool !== 'cut' && cabinet.drawers.map((d) => (
         <DrawerMesh key={d.id} cabinet={cabinet} drawer={d}
           panels={cabinet.panels.filter((p) => p.groupId === d.id)} materials={materials} wireframe={wireframe}
           selected={selection?.id === d.id} onSelect={onSelectPart('drawer', d.id)} startDrag={startDrag} />
@@ -1264,7 +1306,7 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
         <DoorMesh key={d.id} cabinet={cabinet} door={d} materials={materials} wireframe={wireframe}
           selected={selection?.id === d.id} onSelect={onSelectPart('door', d.id)} startDrag={startDrag} />
       ))}
-      {cabinet.hardware.map((h) => (
+      {tool !== 'cut' && cabinet.hardware.map((h) => (
         <HardwareMesh key={h.id} cabinet={cabinet} hardware={h} materials={materials} wireframe={wireframe}
           selected={selection?.id === h.id} onSelect={onSelectPart('hardware', h.id)} startDrag={startDrag} />
       ))}
@@ -1334,6 +1376,7 @@ function Scene({ cameraRef }: { cameraRef: CameraRef }) {
   const project = useStore((s) => s.project)
   const selection = useStore((s) => s.selection)
   const showDoors = useStore((s) => s.showDoors)
+  const tool = useStore((s) => s.tool)
   const wireframe = useStore((s) => s.wireframe)
   const startDrag = useDragHandlers()
   if (!project) return null
@@ -1353,7 +1396,7 @@ function Scene({ cameraRef }: { cameraRef: CameraRef }) {
         <meshStandardMaterial color="#20252d" roughness={1} />
       </mesh>
       {project.cabinets.map((c) => (
-        <CabinetMesh key={c.id} cabinet={c} materials={project.materials} showDoors={showDoors}
+        <CabinetMesh key={c.id} cabinet={c} materials={project.materials} showDoors={showDoors && tool !== 'cut'}
           wireframe={wireframe} selection={selection} startDrag={startDrag} />
       ))}
       <OrbitControls makeDefault enableDamping dampingFactor={0.08} maxPolarAngle={Math.PI / 2 - 0.02} minDistance={0.6} maxDistance={25} />
@@ -1389,6 +1432,9 @@ export function View3D() {
   const cameraRef = useRef<THREE.Camera | null>(null)
   const cutDragRef = useRef<CutDrag3D | null>(null)
   const [cutPreview, setCutPreview] = useState<CutPreview3D | null>(null)
+  /** 3D 加板按笔触拖动：起点、拖动平面与预览 */
+  const addDragRef = useRef<{ start: THREE.Vector3; plane: THREE.Plane; sx: number; sy: number; moved: boolean } | null>(null)
+  const [addPreview, setAddPreview] = useState<{ x1: number; y1: number; x2: number; y2: number; label: string } | null>(null)
 
   const getCanvas = () => wrapRef.current?.querySelector('canvas') ?? null
   const rayFromEvent = (clientX: number, clientY: number): THREE.Ray | null => {
@@ -1503,7 +1549,7 @@ export function View3D() {
     s.cutAtWorld(cut.spec)
   }
 
-  // ---- 3D 笔触放置：选中刚添加的门板 / 抽屉 / 洞洞板后，点柜体表面按落点分块适配放置 ----
+  // ---- 3D 笔触放置：选中刚添加的门板 / 抽屉 / 洞洞板 / 五金 / 板件后，点柜体表面按落点分块（位置）适配放置 ----
   const onPenDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const s = useStore.getState()
     const project = s.project
@@ -1512,9 +1558,29 @@ export function View3D() {
     e.stopPropagation()
     const ray = rayFromEvent(e.clientX, e.clientY)
     if (!ray) return
+    const pp = s.penPlace
     const hit = pickPanelAlongRay(project.cabinets, ray)
+    // 点击已经放好的组件本身：确认放置并结束笔触模式
+    if (hit && pp.kind !== 'hardware' && pp.kind !== 'door' && (hit.panel.id === pp.id || hit.panel.groupId === pp.id)) {
+      s.cancelPenPlace()
+      return
+    }
     let cab = hit?.cabinet
     let point: THREE.Vector3 | undefined = hit?.point
+    const freeKind = pp.kind === 'board' || pp.kind === 'hardware'
+    const ppCab = freeKind ? project.cabinets.find((c) => c.id === pp.cabinetId) : undefined
+    if (ppCab) {
+      // 板件 / 五金笔触属于添加时所在柜体（自由拼装区或普通柜），按该柜体局部坐标放置，避免重叠时判错
+      const pt = point ?? rayGround(ray) ?? undefined
+      if (!pt) {
+        s.showToast('笔触放置：请点击柜体表面上的位置')
+        setTimeout(() => s.showToast(null), 2000)
+        return
+      }
+      const loc = worldToCabinetLocal(ppCab, pt)
+      s.placePenAt(ppCab.id, loc[0], loc[1])
+      return
+    }
     if (!cab) {
       const ground = rayGround(ray)
       const c2 = ground ? cabinetAtWorld(project.cabinets, ground) : null
@@ -1529,14 +1595,12 @@ export function View3D() {
     s.placePenAt(cab.id, local[0], local[1])
   }
 
-  // ---- 3D 加板：点任意位置（板件表面 / 地面）放置；点普通柜体内部则自动加到柜内 ----
-  const onAddDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  // ---- 3D 加板：单点任意位置放置（板件表面 / 地面；点普通柜体内部自动加到柜内）；按住拖动按笔触长度生成自由板件 ----
+  const addPlaceAt = (clientX: number, clientY: number) => {
     const s = useStore.getState()
     const project = s.project
-    if (!project || s.tool !== 'add') return
-    e.preventDefault()
-    e.stopPropagation()
-    const ray = rayFromEvent(e.clientX, e.clientY)
+    if (!project) return
+    const ray = rayFromEvent(clientX, clientY)
     if (!ray) return
     const hit = pickPanelAlongRay(project.cabinets, ray)
     const world = hit ? hit.point.clone() : rayGround(ray)
@@ -1545,12 +1609,10 @@ export function View3D() {
       setTimeout(() => s.showToast(null), 2000)
       return
     }
-    // 点中普通柜体的板件表面：按落点加到柜内（层板 / 竖隔板）
     if (s.addKind !== 'board' && s.addKind !== 'wall' && hit && !hit.cabinet.freeform) {
       const local = worldToCabinetLocal(hit.cabinet, world)
       if (s.addBoardAt(hit.cabinet.id, s.addKind, { x: local[0], y: local[1] })) return
     }
-    // 点在普通柜体占地内的地面：也加到柜内
     if (s.addKind !== 'board' && s.addKind !== 'wall' && !hit) {
       const targetCab = cabinetAtWorld(project.cabinets, world)
       if (targetCab) {
@@ -1561,19 +1623,75 @@ export function View3D() {
     s.addFreeBoard(s.addKind, [world.x * 1000, world.y * 1000, world.z * 1000], { keepTool: true })
   }
 
+  const onAddDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const s = useStore.getState()
+    const project = s.project
+    if (!project || s.tool !== 'add' || !cameraRef.current) return
+    e.preventDefault()
+    e.stopPropagation()
+    try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* ignore */ }
+    const ray = rayFromEvent(e.clientX, e.clientY)
+    if (!ray) return
+    const hit = pickPanelAlongRay(project.cabinets, ray)
+    const start = hit ? hit.point.clone() : rayGround(ray)
+    if (!start) return
+    const viewDir = new THREE.Vector3()
+    cameraRef.current.getWorldDirection(viewDir)
+    const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(viewDir, start)
+    addDragRef.current = { start, plane, sx: e.clientX, sy: e.clientY, moved: false }
+  }
+
+  const onAddMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = addDragRef.current
+    if (!d) return
+    if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 4) d.moved = true
+    if (!d.moved) return
+    const ray = rayFromEvent(e.clientX, e.clientY)
+    if (!ray) return
+    const pt = new THREE.Vector3()
+    if (!ray.intersectPlane(d.plane, pt)) return
+    const project = useStore.getState().project
+    if (!project) return
+    const step = project.settings.snap ?? 0
+    const res = strokeBoard3D(useStore.getState().addKind, d.start, pt, step, project.cabinets.find((c) => c.freeform)?.boardThickness ?? 18)
+    const p1 = worldToOverlay(d.start)
+    const p2 = worldToOverlay(pt)
+    if (!p1 || !p2) return
+    setAddPreview({ x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1], label: `${Math.round(res.size[0])}×${Math.round(res.size[1])}×${Math.round(res.size[2])} mm` })
+  }
+
+  const onAddUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = addDragRef.current
+    addDragRef.current = null
+    setAddPreview(null)
+    try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* ignore */ }
+    if (!d) return
+    const s = useStore.getState()
+    const project = s.project
+    if (!project) return
+    if (!d.moved) { addPlaceAt(e.clientX, e.clientY); return }
+    const ray = rayFromEvent(e.clientX, e.clientY)
+    if (!ray) return
+    const pt = new THREE.Vector3()
+    if (!ray.intersectPlane(d.plane, pt)) return
+    const step = project.settings.snap ?? 0
+    const res = strokeBoard3D(s.addKind, d.start, pt, step, project.cabinets.find((c) => c.freeform)?.boardThickness ?? 18)
+    s.addFreeBoard(s.addKind, res.center, { size: res.size, center: res.center, keepTool: true })
+  }
+
   const kindLabel = addKind === 'board' ? '背景板（大立板）' : addKind === 'wall' ? '模拟墙（大墙面）' : addKind === 'divider' ? '自由竖板' : '自由层板'
   const selPanel = selectScope === 'part' && selection?.kind === 'panel'
     ? useStore.getState().project?.cabinets.flatMap((c) => c.panels).find((p) => p.id === selection.id)?.name
     : undefined
 
   const helpText = penPlace
-    ? `笔触放置：点击柜体上的位置，${penPlace.kind === 'door' ? '门板' : penPlace.kind === 'drawer' ? '抽屉' : '洞洞板'}按落点分块自动适配（Esc 结束）`
+    ? `笔触放置：点击柜体上的位置，${penKindLabel(penPlace.kind)}${penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '移到点击处' : '按落点分块自动适配'}（点击它本身或 Esc 结束）`
     : tool === 'cut'
-    ? '切割：按住划直线（自动吸附水平 / 竖直，按当前视角选择切面），松开把线穿过的板件一分为二，切后两块可分别选中'
+    ? '切割：按住划直线（自动吸附水平 / 竖直，按当前视角选择切面），松开把该位置的板件整块一分为二、切后两块可分别选中（门板/抽屉临时隐藏，方便切内部板件）'
     : tool === 'add'
-      ? `加板：点任意位置放${kindLabel}；点柜体内部自动加到柜内`
+      ? `加板：点任意位置放${kindLabel}；点柜体内部自动加到柜内；按住拖动按笔触长度生成，画多长就多长`
       : tool === 'openclose'
-        ? '开合：点门板 / 抽屉切换打开与关闭（双击也可切换）'
+        ? '开合：点门板 / 抽屉切换打开与关闭（双击也只切换一次）'
         : tool === 'move'
           ? '移动：拖板件本体水平移动；拖红(X)/绿(Y 上下)/蓝(Z)圆点沿轴移动（5mm 吸附）'
           : tool === 'rotate'
@@ -1592,7 +1710,7 @@ export function View3D() {
       <div className="viewport-badge">3D 实时视图</div>
       <div className="viewport-help">{helpText}</div>
       {tool === 'cut' && (
-        <div className="cut-overlay"
+        <div className="cut-overlay" data-cut-overlay
           onPointerDown={onCutDown} onPointerMove={onCutMove} onPointerUp={finishCut}
           onPointerCancel={() => { cutDragRef.current = null; setCutPreview(null) }}>
           {cutPreview && (
@@ -1616,16 +1734,25 @@ export function View3D() {
         </div>
       )}
       {tool === 'add' && (
-        <div className="add-overlay" onPointerDown={onAddDown} role="presentation">
+        <div className="add-overlay" data-add-overlay onPointerDown={onAddDown} onPointerMove={onAddMove} onPointerUp={onAddUp}
+          onPointerCancel={() => { addDragRef.current = null; setAddPreview(null) }} role="presentation">
           <div className="add-overlay-hint">
-            点任意位置放置{kindLabel} · 点柜体内部自动嵌入柜内{addKind === 'board' || addKind === 'wall' ? '' : '（层板 / 竖隔板）'}
+            点任意位置放置{kindLabel} · 点柜体内部自动嵌入柜内{addKind === 'board' || addKind === 'wall' ? '' : '（层板 / 竖隔板）'} · 按住拖动画多长板件就多长
           </div>
+          {addPreview && (
+            <svg className="cut-overlay-svg">
+              <line x1={addPreview.x1} y1={addPreview.y1} x2={addPreview.x2} y2={addPreview.y2} />
+              <circle cx={addPreview.x1} cy={addPreview.y1} r={6} />
+              <circle cx={addPreview.x2} cy={addPreview.y2} r={6} />
+              <text x={(addPreview.x1 + addPreview.x2) / 2 + 10} y={(addPreview.y1 + addPreview.y2) / 2 - 10}>{addPreview.label ? `按笔触生成 ${addPreview.label}` : ''}</text>
+            </svg>
+          )}
         </div>
       )}
       {penPlace && tool !== 'cut' && (
         <div className="pen-overlay" data-pen-overlay onPointerDown={onPenDown} role="presentation">
           <div className="pen-overlay-hint">
-            笔触放置：点击柜体上的位置，{penPlace.kind === 'door' ? '门板' : penPlace.kind === 'drawer' ? '抽屉' : '洞洞板'}按落点分块自动适配 · Esc 结束
+            笔触放置：点击柜体上的位置，{penKindLabel(penPlace.kind)}{penPlace.kind === 'board' || penPlace.kind === 'hardware' ? '移到点击处' : '按落点分块自动适配'} · 点击它本身或 Esc 结束
           </div>
         </div>
       )}

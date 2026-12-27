@@ -1,0 +1,210 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Cabinet, Project } from '../types'
+import { CATALOG } from '../data/catalog'
+import { createCabinet, createFreeform, createProject, FREEFORM_SIZE } from '../data/factory'
+import { applyCutJobs } from './cut'
+import { createFreeBoard } from './edit'
+
+// 单测环境（node）没有 indexedDB：把持久化层替换为空实现，避免模块加载时打开数据库
+vi.mock('../db', () => ({
+  saveProject: vi.fn(async () => {}),
+  loadProject: vi.fn(async () => undefined),
+  listProjects: vi.fn(async () => []),
+  deleteProject: vi.fn(async () => {}),
+  duplicateProject: vi.fn(async () => undefined),
+  hasAnyProject: vi.fn(async () => false),
+}))
+
+import { useStore } from '../store/useStore'
+
+const wardrobe = (): Cabinet => createCabinet(CATALOG.find((c) => c.category === 'wardrobe')!)
+
+function freshProject(): { project: Project; cab: Cabinet } {
+  const project = createProject('phase11')
+  const cab = wardrobe()
+  project.cabinets = [cab]
+  useStore.setState({
+    project, selectedCabinetId: cab.id, selection: null, penPlace: null,
+    tool: 'select', selectScope: 'part', history: [], future: [],
+  })
+  return { project, cab }
+}
+
+describe('主界面切割：短划线也能把整块板一分为二（不受划线长度限制）', () => {
+  it('正视图只划一小段横线，左右侧板 / 背板 / 层板都整块切开成两块独立板件', () => {
+    const c = wardrobe()
+    const leftBefore = c.panels.find((p) => p.kind === 'leftSide')!
+    const rightBefore = c.panels.find((p) => p.kind === 'rightSide')!
+    const backBefore = c.panels.find((p) => p.kind === 'back')!
+    const y = c.height / 2
+    // 只划 20mm 长的一小段（远小于柜宽 / 板宽）
+    const job = {
+      cabinetId: c.id,
+      spec: { plane: 'front' as const, orientation: 'horizontal' as const, coord: y, span: [c.width * 0.45, c.width * 0.45 + 20] as [number, number], snap: 0 },
+    }
+    const res = applyCutJobs([c], [job])
+    expect(res.pieces).toBeGreaterThanOrEqual(3)
+    const after = res.cabinets[0]
+    for (const [kind, prefix] of [['leftSide', '左侧板·切'], ['rightSide', '右侧板·切'], ['back', '背板·切']] as const) {
+      const pieces = after.panels.filter((p) => p.kind === kind && p.name.startsWith(prefix))
+      expect(pieces, `${prefix} 应被短划线切成两块`).toHaveLength(2)
+      expect(new Set(pieces.map((p) => p.id)).size).toBe(2)
+    }
+    // 侧板两块上下拼回原高度
+    const lp = after.panels.filter((p) => p.name.startsWith('左侧板·切'))
+    expect(lp[0].size[1] + lp[1].size[1]).toBeCloseTo(leftBefore.size[1], 3)
+    const bp = after.panels.filter((p) => p.name.startsWith('背板·切'))
+    expect(bp[0].size[1] + bp[1].size[1]).toBeCloseTo(backBefore.size[1], 3)
+    // 右侧板同样切开
+    const rp = after.panels.filter((p) => p.name.startsWith('右侧板·切'))
+    expect(rp[0].size[1] + rp[1].size[1]).toBeCloseTo(rightBefore.size[1], 3)
+    // 切完每块都是独立板件（各自 id 不同、不再属于任何抽屉分组），可分别选中
+    expect(after.panels.filter((p) => p.name.startsWith('左侧板·切')).every((p) => p.customized && !p.groupId)).toBe(true)
+  })
+
+  it('切割位置离板件边缘不足 minPiece 时该板不切，其余板照常切', () => {
+    const c = wardrobe()
+    const y = c.height - 10 // 离顶板/侧板顶端仅 10mm
+    const res = applyCutJobs([c], [{ cabinetId: c.id, spec: { plane: 'front', orientation: 'horizontal', coord: y, span: [c.width / 2, c.width / 2 + 10], snap: 0 } }])
+    expect(res.cabinets[0].panels.filter((p) => p.name.startsWith('左侧板·切'))).toHaveLength(0)
+    expect(res.cabinets[0].panels.some((p) => p.kind === 'leftSide' && !p.name.includes('·切'))).toBe(true)
+  })
+
+  it('自由拼装区：拖动线段只切穿过的散放板件，不误切旁边不相交的另一块', () => {
+    const ff = createFreeform('oak')
+    const a = createFreeBoard('board', [500, 0, 0], 'fa', { thickness: 18, materialId: 'oak', snap: 0, name: '下板' })
+    const b = createFreeBoard('board', [500, 2000, 0], 'fb', { thickness: 18, materialId: 'oak', snap: 0, name: '上板' })
+    a.size = [800, 600, 18]; a.position = [800, 800, 0] // x 400..1200、y 500..1100
+    b.size = [800, 600, 18]; b.position = [800, 1700, 0] // x 400..1200、y 1400..2000
+    const cabinet = { ...ff, panels: [a, b] }
+    // 竖向线段只划在下板高度范围内（y 600..1000）
+    const res = applyCutJobs([cabinet], [{ cabinetId: ff.id, spec: { plane: 'front', orientation: 'vertical', coord: 800, span: [600, 1000], snap: 0 } }])
+    const after = res.cabinets[0]
+    expect(after.panels.filter((p) => p.name.startsWith('下板·切'))).toHaveLength(2)
+    expect(after.panels.find((p) => p.id === 'fb')).toBeTruthy()
+    expect(after.panels.some((p) => p.name.startsWith('上板·切'))).toBe(false)
+    // 线段拉长到同时越过两块板 → 两块都被切开
+    const res2 = applyCutJobs([cabinet], [{ cabinetId: ff.id, spec: { plane: 'front', orientation: 'vertical', coord: 800, span: [600, 1900], snap: 0 } }])
+    expect(res2.cabinets[0].panels.filter((p) => p.name.startsWith('下板·切'))).toHaveLength(2)
+    expect(res2.cabinets[0].panels.filter((p) => p.name.startsWith('上板·切'))).toHaveLength(2)
+  })
+})
+
+describe('笔触放置：自定义板件 / 基础五金（store）', () => {
+  beforeEach(() => { vi.useFakeTimers() })
+  afterEach(() => {
+    useStore.setState({ project: null, penPlace: null, selection: null })
+    vi.useRealTimers()
+  })
+
+  it('addPanel（普通柜）→ 进入笔触放置；placePenAt 按点击坐标移动同一块板件并保持笔触，Esc 结束', () => {
+    const { cab } = freshProject()
+    const s = useStore.getState()
+    s.addPanel(cab.id)
+    const st1 = useStore.getState()
+    const pp = st1.penPlace
+    expect(pp?.kind).toBe('board')
+    const panel = st1.project!.cabinets[0].panels.find((p) => p.id === pp!.id)!
+    expect(panel.name).toBe('自定义板件')
+    expect(panel.size).toEqual([300, 18, 300])
+    expect(st1.selection).toEqual({ kind: 'panel', id: pp!.id })
+
+    // 点左下位置：板件中心移到点击处（x/y 按尺寸夹在柜内）
+    expect(st1.placePenAt(cab.id, 200, 300)).toBe(true)
+    let p2 = useStore.getState().project!.cabinets[0].panels.find((p) => p.id === pp!.id)!
+    expect(p2.position[0]).toBe(200)
+    expect(p2.position[1]).toBe(300)
+    expect(p2.customized).toBe(true)
+    let st2 = useStore.getState()
+    expect(st2.penPlace?.id).toBe(pp!.id)
+    expect(st2.selection).toEqual({ kind: 'panel', id: pp!.id })
+    expect(st2.toast).toContain('笔触放置')
+
+    // 再点另一处：继续移动同一块板件（不新建）
+    const countBefore = st2.project!.cabinets[0].panels.length
+    expect(useStore.getState().placePenAt(cab.id, 600, 1200)).toBe(true)
+    p2 = useStore.getState().project!.cabinets[0].panels.find((p) => p.id === pp!.id)!
+    expect(p2.position[0]).toBe(600)
+    expect(p2.position[1]).toBe(1200)
+    expect(useStore.getState().project!.cabinets[0].panels.length).toBe(countBefore)
+
+    // 点到柜外：按板件尺寸夹在柜体范围内
+    expect(useStore.getState().placePenAt(cab.id, -500, 99999)).toBe(true)
+    p2 = useStore.getState().project!.cabinets[0].panels.find((p) => p.id === pp!.id)!
+    expect(p2.position[0]).toBe(150) // 300 / 2
+    expect(p2.position[1]).toBe(cab.height - 9) // height - 18 / 2
+
+    // Esc 结束笔触
+    useStore.getState().cancelPenPlace()
+    expect(useStore.getState().penPlace).toBeNull()
+  })
+
+  it('addFreeBoard 带笔触尺寸：按拖动尺寸 / 中心生成自定义板件，并进入笔触放置', () => {
+    const { cab } = freshProject()
+    useStore.setState({ tool: 'add' })
+    const s = useStore.getState()
+    const id = s.addFreeBoard('board', [300, 0, 0], { size: [800, 1200, 18], center: [900, 700, 50], pen: true, keepTool: true })
+    const st = useStore.getState()
+    const ff = st.project!.cabinets.find((c) => c.freeform)!
+    const board = ff.panels.find((p) => p.id === id)!
+    expect(board.size).toEqual([800, 1200, 18])
+    expect(board.position).toEqual([900, 700, 50])
+    expect(board.name.startsWith('背景板')).toBe(true)
+    expect(st.tool).toBe('add') // keepTool 保持加板工具
+    expect(st.penPlace).toEqual({ kind: 'board', cabinetId: ff.id, id })
+    expect(st.selectedCabinetId).toBe(ff.id)
+    // 自由拼装区里点按：板件移到点击处并夹在 0..FREEFORM_SIZE 内
+    expect(useStore.getState().placePenAt(ff.id, 1500, 800)).toBe(true)
+    const moved = useStore.getState().project!.cabinets.find((c) => c.freeform)!.panels.find((p) => p.id === id)!
+    expect(moved.position[0]).toBe(1500)
+    expect(moved.position[1]).toBe(800)
+    expect(useStore.getState().placePenAt(ff.id, 99999, 99999)).toBe(true)
+    const clamped = useStore.getState().project!.cabinets.find((c) => c.freeform)!.panels.find((p) => p.id === id)!
+    expect(clamped.position[0]).toBe(FREEFORM_SIZE - 400)
+    expect(clamped.position[1]).toBe(FREEFORM_SIZE - 600)
+    void cab
+  })
+
+  it('addPanel（自由拼装区）→ 生成自由层板并进入笔触放置', () => {
+    freshProject()
+    useStore.getState().addFreeBoard('shelf', [600, 0, 0])
+    const ff = useStore.getState().project!.cabinets.find((c) => c.freeform)!
+    useStore.getState().addPanel(ff.id)
+    const st = useStore.getState()
+    const board = st.project!.cabinets.find((c) => c.id === ff.id)!.panels.find((p) => p.id === st.penPlace?.id)!
+    expect(st.penPlace?.kind).toBe('board')
+    expect(board.name.startsWith('自由层板')).toBe(true)
+    expect(st.placePenAt(ff.id, 700, 500)).toBe(true)
+    const moved = useStore.getState().project!.cabinets.find((c) => c.id === ff.id)!.panels.find((p) => p.id === board.id)!
+    expect(moved.position[0]).toBe(700)
+    expect(moved.position[1]).toBe(500)
+  })
+
+  it('addHardware（基础五金）→ 进入笔触放置；placePenAt 移动五金位置并保持选中', () => {
+    const { cab } = freshProject()
+    useStore.getState().addHardware(cab.id, 'ledStrip')
+    const st = useStore.getState()
+    const hw = st.project!.cabinets[0].hardware[st.project!.cabinets[0].hardware.length - 1]
+    expect(st.penPlace).toEqual({ kind: 'hardware', cabinetId: cab.id, id: hw.id })
+    expect(st.selection).toEqual({ kind: 'hardware', id: hw.id })
+    const oldPos = [...hw.position]
+    expect(st.placePenAt(cab.id, 300, 1500)).toBe(true)
+    const now = useStore.getState()
+    const hw2 = now.project!.cabinets[0].hardware.find((h) => h.id === hw.id)!
+    expect(hw2.position[0]).toBe(300)
+    expect(hw2.position[1]).toBe(1500)
+    expect(hw2.position[2]).toBe(oldPos[2])
+    expect(now.penPlace?.id).toBe(hw.id)
+    expect(now.selection).toEqual({ kind: 'hardware', id: hw.id })
+    expect(now.toast).toContain('笔触放置')
+  })
+
+  it('placePenAt 对已删除的笔触目标自动清除笔触状态', () => {
+    const { cab } = freshProject()
+    useStore.getState().addPanel(cab.id)
+    const id = useStore.getState().penPlace!.id
+    useStore.getState().removePanel(cab.id, id)
+    expect(useStore.getState().placePenAt(cab.id, 200, 200)).toBe(false)
+    expect(useStore.getState().penPlace).toBeNull()
+  })
+})

@@ -135,7 +135,7 @@ try {
   const skId = sk.id
   assert(sk.panels.length >= 7 && sk.doors.length >= 1, `生成画柜板件/门板异常：${sk.panels.length}/${sk.doors.length}`)
 
-  // 1.4 双击画柜成品：门板切换开合；板件直接进入组件编辑（板件笔触编辑，不再强制打开画柜编辑器）
+  // 1.4 双击画柜成品：选择工具双击门板进入编辑界面（不切换开合）；开合工具双击切换开合；板件直接进入组件编辑（板件笔触编辑，不再强制打开画柜编辑器）
   await st(page, ([id]) => {
     const s = window.__store.getState()
     s.setView('front'); s.setTool('select'); s.setSelectScope('part'); s.selectCabinet(id); s.selectPart(null)
@@ -149,12 +149,23 @@ try {
   await page.mouse.dblclick(skDoorBox.x + skDoorBox.width * 0.5, skDoorBox.y + skDoorBox.height * 0.5)
   await page.waitForTimeout(360)
   let skNow = await cabById(page, skId)
-  assert(skNow.doors.find((d) => d.id === skDoorId)?.isOpen === true, '双击画柜成品门板应切换为打开')
+  assert(skNow.doors.find((d) => d.id === skDoorId)?.isOpen === false, '选择工具双击画柜成品门板不应切换开合')
+  // 选择工具双击 = 进入编辑界面，但画柜 / 手绘成品不劫持到画柜编辑器：选中该门板并提示用右侧面板编辑
+  const skSel = await st(page, () => window.__store.getState().selection)
+  assert(skSel?.kind === 'door' && skSel?.id === skDoorId, '选择工具双击画柜成品门板应选中该门板：' + JSON.stringify(skSel))
   assert(await page.locator('[data-sketch-studio]').count() === 0, '双击画柜成品门板不应打开画柜编辑器')
+  await st(page, () => { const s = window.__store.getState(); s.setSelectScope('part'); s.setTool('openclose') })
+  await page.waitForTimeout(350)
   await page.mouse.dblclick(skDoorBox.x + skDoorBox.width * 0.5, skDoorBox.y + skDoorBox.height * 0.5)
   await page.waitForTimeout(360)
   skNow = await cabById(page, skId)
-  assert(skNow.doors.find((d) => d.id === skDoorId)?.isOpen === false, '再次双击门板应关闭')
+  assert(skNow.doors.find((d) => d.id === skDoorId)?.isOpen === true, '开合工具双击画柜成品门板应切换为打开')
+  await page.mouse.dblclick(skDoorBox.x + skDoorBox.width * 0.5, skDoorBox.y + skDoorBox.height * 0.5)
+  await page.waitForTimeout(360)
+  skNow = await cabById(page, skId)
+  assert(skNow.doors.find((d) => d.id === skDoorId)?.isOpen === false, '开合工具再次双击门板应关闭')
+  await st(page, () => window.__store.getState().setTool('select'))
+  await page.waitForTimeout(300)
   // 隐藏门板后双击成品板件 → 进入板件组件编辑
   if (await st(page, () => window.__store.getState().showDoors)) await page.locator('.toolbar [title="隐藏门板"]').click()
   await page.waitForTimeout(360)
@@ -178,7 +189,7 @@ try {
   await page.waitForSelector('[data-sketch-studio]', { timeout: 3000 })
   await page.locator('[data-close-sketch-editor]').click()
   await page.waitForTimeout(350)
-  log('画柜成品双击：门板切换开合、板件直接进板件组件编辑（非画柜编辑器）；属性面板仍可重进画柜编辑 OK')
+  log('画柜成品双击：选择工具双击门板进入编辑界面、开合工具双击切换开合、板件直接进板件组件编辑（非画柜编辑器）；属性面板仍可重进画柜编辑 OK')
 
   // ============================================================
   // 2. 画柜成品整柜拖动缩放（2D 正面右/上 + 侧面深度）：宽高深三方向联动草图

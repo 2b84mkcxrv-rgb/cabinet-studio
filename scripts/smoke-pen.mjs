@@ -202,19 +202,20 @@ try {
   await page.mouse.click((await center(dfRect)).x, (await center(dfRect)).y)
   await page.waitForTimeout(250)
   assert((await cab()).drawers[0].extension === 0, '再次点击抽屉未收回')
-  // 选择工具下双击门板也可切换开合
+  // 选择工具下双击门板 = 进入编辑界面（不切换开合；开合请用「开合」工具单击 / 双击）
   await pickTool(page, '选择')
   await page.locator('.toolbar [title="显示门板"]').click()
   await page.waitForTimeout(250)
   await page.mouse.dblclick((await center(doorG)).x, (await center(doorG)).y)
-  await page.waitForTimeout(300)
-  assert((await cab()).doors[0].isOpen === true, '双击门板未切换打开')
-  await page.mouse.dblclick((await center(doorG)).x, (await center(doorG)).y)
-  await page.waitForTimeout(300)
-  assert((await cab()).doors[0].isOpen === false, '再次双击门板未关闭')
+  await page.waitForTimeout(350)
+  const quickId = await page.evaluate(() => window.__store.getState().cabinetQuick)
+  assert(quickId && quickId === (await cab()).id, '选择工具双击门板应进入编辑界面')
+  assert((await cab()).doors[0].isOpen === false, '选择工具双击门板不应切换开合')
+  await page.evaluate(() => { const s = window.__store.getState(); s.closeCabinetQuick(); s.setSelectScope('part') })
+  await page.waitForTimeout(250)
   await page.locator('.toolbar [title="隐藏门板"]').click()
   await page.waitForTimeout(250)
-  log('开合：开合工具点击门/抽屉切换、选择工具双击也可切换')
+  log('开合：开合工具点击门/抽屉切换、选择工具双击门板进入编辑界面（不切换开合）')
 
   // === 5. 切割工具：划直线自动吸附水平/竖直，把板件一分为二 ===
   await pickScope(page, 'part')

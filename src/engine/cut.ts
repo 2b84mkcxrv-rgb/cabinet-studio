@@ -66,7 +66,8 @@ function isAxisAligned(panel: Panel): boolean {
 }
 
 /**
- * 用一条自动水平/垂直的直线切割柜体板件：与直线相交的板件会被一分为二，生成两块手动板件并保留原材质。
+ * 用一条自动水平/垂直的直线切割柜体板件：切割坐标落在范围内的板件会被一分为二（贯穿整块板，不受拖动长度限制），生成两块手动板件并保留原材质。
+ * 自由拼装区的散放板件例外：只切拖动线段穿过的板件（沿切割方向与线段重叠），避免误切旁边不相交的板件。
  * 自动生成的板件原 id 会记入 removedIds，后续改柜体尺寸重算不会复活。
  */
 export function cutCabinetPanels(cabinet: Cabinet, spec: CutSpec, options: CutOptions = {}): CutResult {
@@ -98,11 +99,15 @@ export function cutCabinetPanels(cabinet: Cabinet, spec: CutSpec, options: CutOp
       nextPanels.push(panel)
       continue
     }
-    if (!options.onlyPanelId && span) {
-      const aMin = panel.position[alongAxis] - panel.size[alongAxis] / 2
-      const aMax = panel.position[alongAxis] + panel.size[alongAxis] / 2
-      const overlap = Math.min(aMax, span[1]) - Math.max(aMin, span[0])
-      if (overlap <= 1) {
+    // 划线切割：
+    // - 普通柜体 / 画柜 / 手绘成品：按柜体整切，只要切割坐标落在板件范围内、且切开后每段 ≥ minPiece，就一分为二
+    //   （不受拖动线段长度限制，避免用户只划一小段时侧板 / 背板 / 层板切不开）
+    // - 自由拼装区：散放的板件只切拖动线段真正穿过的那些板件（线段沿切割方向需与板件范围重叠），
+    //   画在一块板上不会误切旁边不相交的另一块
+    if (cabinet.freeform && span) {
+      const alongMin = panel.position[alongAxis] - panel.size[alongAxis] / 2
+      const alongMax = panel.position[alongAxis] + panel.size[alongAxis] / 2
+      if (Math.min(alongMax, span[1]) - Math.max(alongMin, span[0]) <= 1) {
         nextPanels.push(panel)
         continue
       }
