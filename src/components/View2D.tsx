@@ -17,11 +17,6 @@ type View2DId = Exclude<ViewMode, '3d'>
 const PAD = 40
 const HANDLE = 28
 
-/** 专属编辑器柜体（画柜 / 手绘结构 / 异形轮廓）双击任意部件都回到自己的编辑器 */
-function opensOwnEditor(c: Cabinet): boolean {
-  return !!(c.sketch || c.drawn || c.shape === 'custom' || c.outlineDir || (c.outline?.length ?? 0) > 4 || c.contour)
-}
-
 const KIND_COLOR: Record<string, string> = {
   leftSide: '#d9b98c', rightSide: '#d9b98c', top: '#c9a878', bottom: '#c9a878',
   back: '#b8a68c', fixedShelf: '#e0c9a4', adjustableShelf: '#e8d6b4', divider: '#d0b38b',
@@ -650,15 +645,22 @@ export function View2D({ view }: Props) {
                 onDoubleClick={(e) => {
                   e.stopPropagation()
                   if (tool === 'add' || tool === 'cut' || tool === 'openclose') return
-                  const s = useStore.getState()
-                  if (tool === 'select' && (selectScope === 'whole' || opensOwnEditor(c))) { s.openCabinetEditor(c.id); return }
+                  // 抽屉面板双击保留开合；其余板件（含画柜 / 手绘 / 异形成品）一律直接进入板件组件编辑
                   if (drawerId) toggleDrawer(c.id, drawerId)
-                  else if (tool === 'select' && selectScope === 'part') s.openBoardCut(c.id, p.id)
+                  else if (tool === 'select' || tool === 'move' || tool === 'rotate') useStore.getState().openBoardCut(c.id, p.id)
                 }}
                 className="svg-part">
                 {poly
                   ? <polygon points={poly} fill={color} stroke={isPartSel ? '#2f7de1' : (tool === 'openclose' && drawerId ? '#2f7de1' : '#8b939d')} strokeWidth={isPartSel ? 2 : (tool === 'openclose' && drawerId ? 1.4 : 0.7)} opacity={p.visible ? 1 : 0.25} />
                   : <rect x={rx} y={ry} width={r.w} height={r.h} fill={color} stroke={isPartSel ? '#2f7de1' : (tool === 'openclose' && drawerId ? '#2f7de1' : '#8b939d')} strokeWidth={isPartSel ? 2 : (tool === 'openclose' && drawerId ? 1.4 : 0.7)} opacity={p.visible ? 1 : 0.25} />}
+                {/* 板件上的通透开孔（笔触圆孔 / 洞洞板阵列孔）在正视图与结构图按真实位置绘制 */}
+                {p.holes?.length && Math.abs(p.rotation[0]) < 1e-4 && Math.abs(p.rotation[1]) < 1e-4 && (view === 'front' || view === 'structure') && (p.extrudeAxis ?? 'z') === 'z'
+                  ? p.holes.map((hole, hi) => (
+                    <polygon key={`hole-${hi}`} data-part-hole={hi}
+                      points={hole.map(([lx, ly]) => toSvg(c.position[0] + p.position[0] + lx, c.position[1] + (c.height - (p.position[1] + ly))).join(',')).join(' ')}
+                      fill="#ffffff" fillOpacity="0.86" stroke="#6f7b88" strokeWidth="0.35" pointerEvents="none" />
+                  ))
+                  : null}
                 {view === 'structure' && !poly && r.w > fs * 7 && r.h > fs * 1.7 && <text x={rx + r.w / 2} y={ry + r.h / 2 + fs * 0.26} textAnchor="middle" fontSize={fs * 0.72} fill="#3a3a3a">{p.name}</text>}
                 {isPartSel && !poly && kindSelectable(p) && (overlayHandles.push(<g key={`ph-${p.id}`}>{partHandles(c, 'panel', p.id, p.size, p.position, { x: rx, y: ry, w: r.w, h: r.h })}</g>), null)}
               </g>
@@ -696,8 +698,7 @@ export function View2D({ view }: Props) {
             return <g key={d.id} data-door-id={d.id} data-open={d.isOpen ? '1' : '0'} data-door-shape={hasPoly ? 'polygon' : 'rect'} data-door-openings={d.openings?.length ?? 0} onPointerDown={(e) => startMove(e, c, 'door', d.id, d.position)} onClick={(e) => pickPart(c, e, 'door', d.id)}
               onDoubleClick={(e) => {
                 e.stopPropagation()
-                if (tool === 'select' && (selectScope === 'whole' || opensOwnEditor(c))) { useStore.getState().openCabinetEditor(c.id); return }
-                toggleDoor(c.id, d.id)
+                if (tool === 'select' || tool === 'move' || tool === 'rotate') toggleDoor(c.id, d.id)
               }}>
               {facePoly
                 ? <polygon points={facePoly} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />
@@ -724,9 +725,7 @@ export function View2D({ view }: Props) {
                 onDoubleClick={(e) => {
                   e.stopPropagation()
                   if (tool === 'add' || tool === 'cut' || tool === 'openclose') return
-                  const s = useStore.getState()
-                  if (tool === 'select' && (selectScope === 'whole' || opensOwnEditor(c))) s.openCabinetEditor(c.id)
-                  else if (tool === 'select' && selectScope === 'part') s.selectPart({ kind: 'hardware', id: h.id })
+                  if (tool === 'select') { selectCabinet(c.id); useStore.getState().selectPart({ kind: 'hardware', id: h.id }) }
                 }} className="svg-part">
                 <rect x={rx} y={ry} width={Math.max(6, rw)} height={Math.max(6, rh)} fill="none" pointerEvents="all"
                   stroke={isSel ? '#d9534f' : '#5b6b7b'} strokeWidth={isSel ? 2.2 : 1} strokeDasharray="5 3" opacity={h.visible ? 0.9 : 0.3} />
@@ -830,7 +829,14 @@ export function View2D({ view }: Props) {
                 </g>
               )}
               {(c.annotations ?? []).map(drawAnnotation)}
-              {!c.freeform && <text x={ox + fs * 0.1} y={oy - fs * 0.4} fontSize={fs * 1.05} fontWeight={600} fill="#2c3e50">{c.name}</text>}
+              {!c.freeform && (
+                <text x={ox + fs * 0.1} y={oy - fs * 0.4} fontSize={fs * 1.05} fontWeight={600} fill="#2c3e50"
+                  data-cabinet-label={c.id} style={{ cursor: 'pointer' }}
+                  onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().openCabinetEditor(c.id) }}>
+                  {c.name}
+                  <title>双击打开柜体编辑器（画柜 / 手绘工坊 / 异形轮廓 / 尺寸与形状快速编辑）</title>
+                </text>
+              )}
             </g>
           )
         })}

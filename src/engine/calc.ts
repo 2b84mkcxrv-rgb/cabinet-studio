@@ -821,8 +821,10 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
 
   // 用户手动删除过的自动生成部件不再重新生成（除非重置结构或删除记录被清空）
   const removed = new Set(cabinet.removedIds ?? [])
-  // 手动添加/切割产生的板件（id 不以柜体 id 开头）不参与规则重建，始终保留
+  // 手动添加/切割产生的板件、组件库适配添加的门与抽屉（id 不以柜体规则前缀开头）不参与规则重建，始终保留
   const manualPanels = cabinet.panels.filter((p) => !p.id.startsWith(`${prefix}-`))
+  const manualDoors = cabinet.doors.filter((d) => !d.id.startsWith(`${prefix}-door`))
+  const manualDrawers = cabinet.drawers.filter((d) => !d.id.startsWith(`${prefix}-drawer`))
 
   return {
     ...cabinet,
@@ -833,8 +835,8 @@ export function calculateCabinet(cabinet: Cabinet): Cabinet {
       ...panels.map(keepPanel).filter((p) => !removed.has(p.id)),
       ...manualPanels.filter((p) => !removed.has(p.id)),
     ],
-    doors: doors.map(keepDoor).filter((d) => !removed.has(d.id)),
-    drawers: drawers.map(keepDrawer).filter((d) => !removed.has(d.id)),
+    doors: [...doors.map(keepDoor).filter((d) => !removed.has(d.id)), ...manualDoors.filter((d) => !removed.has(d.id))],
+    drawers: [...drawers.map(keepDrawer).filter((d) => !removed.has(d.id)), ...manualDrawers.filter((d) => !removed.has(d.id))],
     hardware: [...manualHardware, ...structureHardware].filter((h) => !removed.has(h.id)),
   }
 }

@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
-import { Box, Layers, DoorOpen, PanelTop, Wrench, Palette, Plus, Upload, Cat, Castle, Grip, Minus, MessageSquarePlus, Type, Package } from 'lucide-react'
+import { Box, Layers, DoorOpen, PanelTop, Wrench, Palette, Plus, Upload, Cat, Castle, Grip, Minus, MessageSquarePlus, Type, Package, Grid3X3 } from 'lucide-react'
 import { HardwareLibrary } from './HardwareLibrary'
 import { uid } from '../data/factory'
 import { describeAnnotationTarget } from '../engine/annotations'
 import { CATALOG, CAT_HARDWARE, DOOR_TYPES, DRAWER_TYPES, HARDWARE_CATALOG, METAL_HARDWARE, SHAPES } from '../data/catalog'
+import { cabinetBlocks } from '../engine/components'
 import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, defaultSurface, needsSecondColor } from '../data/materials'
 import { materialSwatchStyle, shadeColor } from '../utils/materialSwatch'
 import { useStore } from '../store/useStore'
@@ -23,6 +24,17 @@ const TABS: Array<{ id: Tab; name: string; icon: React.ComponentType<{ size?: nu
   { id: 'cat', name: '猫具', icon: Cat },
   { id: 'note', name: '标注', icon: MessageSquarePlus },
   { id: 'material', name: '材质', icon: Palette },
+]
+
+/** 组件库可添加的单扇门类型（左开 / 右开 / 上翻 / 下翻 / 玻璃门 / 推拉）；添加时按柜体分块大小自动适配 */
+const DOOR_ADD_TYPES: Array<{ id: string; name: string; subtitle: string; openDir: 'left' | 'right' | 'up' | 'down' | 'slide'; glass?: boolean }> = [
+  { id: 'left', name: '左开门（左翻门）', subtitle: '左侧铰链平开 · 自动适配分块大小', openDir: 'left' },
+  { id: 'right', name: '右开门（右翻门）', subtitle: '右侧铰链平开 · 自动适配分块大小', openDir: 'right' },
+  { id: 'up', name: '上翻门', subtitle: '向上翻起 · 适合吊柜 / 上格', openDir: 'up' },
+  { id: 'down', name: '下翻门', subtitle: '向下翻落 · 适合台面上方 / 下格', openDir: 'down' },
+  { id: 'glass-left', name: '玻璃左开门', subtitle: '透明玻璃门板 · 左开', openDir: 'left', glass: true },
+  { id: 'glass-right', name: '玻璃右开门', subtitle: '透明玻璃门板 · 右开', openDir: 'right', glass: true },
+  { id: 'slide', name: '推拉门', subtitle: '左右滑动 · 自动适配分块大小', openDir: 'slide' },
 ]
 
 const NOTE_TEMPLATES: Array<{ title: string; items: string[] }> = [
@@ -50,6 +62,8 @@ function Stepper({ label, value, min, max, step = 1, onChange }: {
 
 export function LibraryPanel() {
   const [tab, setTab] = useState<Tab>('cab')
+  /** 组件库添加门 / 抽屉 / 洞洞板时手动指定的目标分块（索引对应 cabinetBlocks 全量列表；-1=自动选择空余分块） */
+  const [blockSel, setBlockSel] = useState(-1)
   const textureRef = useRef<HTMLInputElement>(null)
   const [draftColor, setDraftColor] = useState('#c9a276')
   const [draftColor2, setDraftColor2] = useState('#a97f52')
@@ -111,6 +125,28 @@ export function LibraryPanel() {
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
   // 普通柜体（用于形状 / 门板 / 抽屉 / 整柜结构参数）；自由拼装区不参与这些整柜参数
   const realCabinet = cabinet && !cabinet.freeform ? cabinet : undefined
+  // 组件库添加门 / 抽屉 / 洞洞板的目标柜体：优先当前选中的非自由拼装柜体，未选中时用工程里第一台成品柜
+  const solidCabinet = realCabinet ?? (cabinet ? undefined : project?.cabinets.find((c) => !c.freeform))
+  const solidId = solidCabinet?.id ?? null
+  const allBlocks = solidCabinet ? cabinetBlocks(solidCabinet) : []
+  const emptyBlocks = allBlocks.map((b, i) => ({ b, i })).filter((x) => !x.b.occupied)
+  const targetBlockIdx = blockSel >= 0 && blockSel < allBlocks.length ? blockSel : -1
+  const addToSolid = (fn: (id: string) => void, emptyMsg: string) => {
+    if (!solidId) { toastMsg(emptyMsg); return }
+    fn(solidId)
+    setBlockSel(-1)
+  }
+  const blockPicker = solidCabinet ? (
+    <label className="comp-block-pick">
+      <span>目标分块（空余 {emptyBlocks.length} 块，已占用 {allBlocks.length - emptyBlocks.length} 块）</span>
+      <select data-comp-block value={targetBlockIdx} onChange={(e) => setBlockSel(Number(e.target.value))}>
+        <option value={-1}>自动选择空余分块（推荐）</option>
+        {allBlocks.map((b, i) => (
+          <option key={i} value={i}>分块 #{i + 1} · {Math.round(b.w)}×{Math.round(b.h)} mm{b.occupied ? ' · 已有门/抽屉（添加将替换）' : ' · 空余'}</option>
+        ))}
+      </select>
+    </label>
+  ) : <div className="lib-hint">还没有可添加的柜体：先选择柜体，或从「柜体」页添加一个。</div>
   const structureType = realCabinet?.structure?.type ?? 'none'
   const structParams = realCabinet?.structure?.params ?? {}
 
@@ -186,6 +222,13 @@ export function LibraryPanel() {
               <span className="lib-item-main"><strong>自定义板件</strong><small>{cabinet?.freeform ? '自由层板 600×T×400 mm' : '300×18×300 mm'}</small></span>
               <Plus size={14} className="lib-add" />
             </button>
+            {!cabinet?.freeform && solidCabinet && blockPicker}
+            <button className="lib-item" data-add-pegboard disabled={!project || !solidCabinet}
+              onClick={() => addToSolid((id) => useStore.getState().addPegboard(id, targetBlockIdx), '请先选择普通柜体 / 画柜成品后再添加洞洞板')}>
+              <span className="lib-item-icon"><Grid3X3 size={17} /></span>
+              <span className="lib-item-main"><strong>洞洞板（阵列圆孔）</strong><small>{solidCabinet ? '带真实通透圆孔 · 按分块大小自动适配挂在背板前' : '需要先选择普通柜体 / 画柜成品'}</small></span>
+              <Plus size={14} className="lib-add" />
+            </button>
             {cabinet?.panels.slice(0, 30).map((p) => (
               <div key={p.id} className={`lib-item static ${selection?.id === p.id ? 'active' : ''}`} onClick={() => useStore.getState().selectPart({ kind: 'panel', id: p.id })}>
                 <span className="lib-item-icon"><PanelTop size={15} /></span>
@@ -196,19 +239,52 @@ export function LibraryPanel() {
         )}
         {tab === 'door' && (
           <div className="lib-list">
-            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区不生成整柜门板；请选择普通柜体设置门板，或用「板件」自由拼装' : '门板类型在右侧属性中修改'}</div>
-            {DOOR_TYPES.map((d) => (
-              <button key={d.id} className="lib-item" disabled={!realCabinet}
-                onClick={() => realCabinet && updateCabinet(realCabinet.id, { shapeParams: { ...realCabinet.shapeParams, doorType: d.id } })}>
-                <span className="lib-item-icon"><DoorOpen size={17} /></span>
-                <span className="lib-item-main"><strong>{d.name}</strong><small>应用到当前柜体</small></span>
-              </button>
-            ))}
+            <div className="lib-hint">
+              {cabinet?.freeform
+                ? '自由拼装区没有柜体分块：请先选中普通柜体或画柜 / 手绘 / 异形成品，再添加门（可用「板件」自由拼装）'
+                : '点击门型添加到柜体空余分块：自动按分块宽高调整门板尺寸；支持左开 / 右开 / 上翻 / 下翻 / 玻璃门 / 推拉门'}
+            </div>
+            {!cabinet?.freeform && solidCabinet && (
+              <div className="lib-group">
+                <div className="lib-group-title">添加门板 · 自动适配分块大小</div>
+                {blockPicker}
+                {DOOR_ADD_TYPES.map((d) => (
+                  <button key={d.id} className="lib-item" data-add-door={d.id} disabled={!solidId}
+                    onClick={() => addToSolid((id) => useStore.getState().addDoor(id, { openDir: d.openDir, glass: d.glass }, targetBlockIdx), '请先选择普通柜体 / 画柜成品后再添加门')}>
+                    <span className="lib-item-icon"><DoorOpen size={17} /></span>
+                    <span className="lib-item-main"><strong>{d.name}</strong><small>{d.subtitle}</small></span>
+                    <Plus size={14} className="lib-add" />
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="lib-group">
+              <div className="lib-group-title">整柜门型（应用到当前柜体并重新生成门板）</div>
+              {DOOR_TYPES.map((d) => (
+                <button key={d.id} className="lib-item" disabled={!realCabinet}
+                  onClick={() => realCabinet && updateCabinet(realCabinet.id, { shapeParams: { ...realCabinet.shapeParams, doorType: d.id } })}>
+                  <span className="lib-item-icon"><DoorOpen size={17} /></span>
+                  <span className="lib-item-main"><strong>{d.name}</strong><small>应用到当前柜体</small></span>
+                </button>
+              ))}
+            </div>
           </div>
         )}
         {tab === 'drawer' && (
           <div className="lib-list">
-            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区不自动生成抽屉：可用「板件」拼抽屉，或用「五金」添加抽拉组件；也可新建成品柜再修改' : '设置抽屉数量并自动生成板件，点击已有抽屉可选中并拉出'}</div>
+            <div className="lib-hint">{cabinet?.freeform ? '自由拼装区不自动生成抽屉：可用「板件」拼抽屉，或用「五金」添加抽拉组件；也可新建成品柜再修改' : '点击「添加抽屉」按空余分块自动适配一个抽屉；也可修改整柜抽屉数量，点击已有抽屉可选中并拉出'}</div>
+            {!cabinet?.freeform && solidCabinet && (
+              <div className="lib-group">
+                <div className="lib-group-title">添加抽屉 · 自动适配分块大小</div>
+                {blockPicker}
+                <button className="lib-item" data-add-drawer disabled={!solidId}
+                  onClick={() => addToSolid((id) => useStore.getState().addDrawer(id, targetBlockIdx), '请先选择普通柜体 / 画柜成品后再添加抽屉')}>
+                  <span className="lib-item-icon"><PanelTop size={17} /></span>
+                  <span className="lib-item-main"><strong>添加抽屉</strong><small>按分块宽高适配抽屉面板 + 自动生成抽屉侧板 / 底板</small></span>
+                  <Plus size={14} className="lib-add" />
+                </button>
+              </div>
+            )}
             {realCabinet?.drawers.map((d) => (
               <div key={d.id} className={`lib-item static ${selection?.id === d.id ? 'active' : ''}`}
                 onClick={() => useStore.getState().selectPart({ kind: 'drawer', id: d.id })}>

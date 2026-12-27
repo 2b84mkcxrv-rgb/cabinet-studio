@@ -306,21 +306,19 @@ interface PartProps {
   startDrag: (state: Omit<DragState, 'startX' | 'startY' | 'moved'>, e: { clientX: number; clientY: number }) => void
 }
 
-/** 这些柜体有专属编辑器（画柜 / 手绘结构 / 异形轮廓），双击柜体或任一部件都直接回到对应编辑器 */
-function cabinetOpensOwnEditor(cab: Cabinet): boolean {
-  return !!(cab.sketch || cab.drawn || cab.shape === 'custom' || cab.outlineDir || (cab.outline?.length ?? 0) > 4 || cab.contour)
-}
-
-/** 双击部件/柜体：整体作用域或专属编辑器柜体→打开对应编辑器；组件作用域→面板编辑形状、门/抽屉开合、五金选中 */
+/**
+ * 双击部件：任意成品柜（普通柜体 / 画柜 / 手绘 / 异形）的板件都直接进入板件组件编辑
+ * （改形状 / 尺寸、画线切割、选择保留部分或全部保留拆分多块），不再强制跳回画柜编辑器；
+ * 门板 / 抽屉双击切换开合，五金双击选中。柜体专属编辑器请用属性面板按钮或在 2D 双击柜体名称进入。
+ */
 function handlePartDoubleClick(cabinetId: string, part: { kind: 'panel' | 'door' | 'drawer' | 'hardware'; id?: string }) {
   const s = useStore.getState()
   if (s.tool === 'add' || s.tool === 'cut' || s.tool === 'openclose') return
-  const cab = s.project?.cabinets.find((c) => c.id === cabinetId)
-  if (s.selectScope === 'whole' || (cab && cabinetOpensOwnEditor(cab))) { s.openCabinetEditor(cabinetId); return }
-  if (part.kind === 'door' && part.id) s.toggleDoor(cabinetId, part.id)
-  else if (part.kind === 'drawer' && part.id) s.toggleDrawer(cabinetId, part.id)
-  else if (part.kind === 'panel' && part.id) s.openBoardCut(cabinetId, part.id)
-  else if (part.kind === 'hardware' && part.id) s.selectPart({ kind: 'hardware', id: part.id })
+  if (!part.id) return
+  if (part.kind === 'panel') s.openBoardCut(cabinetId, part.id)
+  else if (part.kind === 'door') s.toggleDoor(cabinetId, part.id)
+  else if (part.kind === 'drawer') s.toggleDrawer(cabinetId, part.id)
+  else if (part.kind === 'hardware') { s.selectCabinet(cabinetId); s.selectPart({ kind: 'hardware', id: part.id }) }
 }
 
 function PanelMesh({ panel, materials, wireframe, selected, onSelect, startDrag, cabinet }: PartProps & { panel: Panel; materials: Material[] }) {

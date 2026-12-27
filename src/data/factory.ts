@@ -123,12 +123,30 @@ export function createHardware(type: HardwareType, cabinet: Cabinet): Hardware {
   const rawPos = cabinet.freeform ? spec.pos(900, 1400, 500) : spec.pos(cabinet.width, cabinet.height, cabinet.depth)
   const position: Vec3 = cabinet.freeform
     ? [rawPos[0] - 450, rawPos[1], rawPos[2] - 250]
-    : rawPos
+    : [...rawPos] as Vec3
+  const size: Vec3 = [...spec.size] as Vec3
+  if (!cabinet.freeform) {
+    // 组件库组件按柜体大小自动适配：超出柜内净空的尺寸缩小到柜内；横向挂件（挂衣杆 / 层板 / 拉篮 / 墙面收纳）按柜内宽度拉伸
+    const T = cabinet.boardThickness || 18
+    const TOE = cabinet.panels.some((p) => p.kind === 'toeKick') ? Math.max(0, cabinet.toeKickHeight || 0) : 0
+    const limitX = Math.max(30, cabinet.width - T * 2)
+    const limitY = Math.max(30, cabinet.height - T - TOE)
+    const limitZ = Math.max(30, cabinet.depth - T)
+    const stretch = ['hangerRod', 'wireShelf', 'towelBar', 'hookRail', 'wallBasket', 'basket', 'seasoningBasket', 'bowlBasket', 'clothBasket', 'pantsRack', 'pullOutShelf', 'tallBasket']
+    if (stretch.includes(type) && limitX >= 120) size[0] = Math.max(40, Math.min(limitX, limitX - 20))
+    else size[0] = Math.min(size[0], limitX)
+    size[1] = Math.min(size[1], Math.max(30, limitY - 10))
+    size[2] = Math.min(size[2], limitZ)
+    const clampV = (v: number, lo: number, hi: number) => (hi >= lo ? Math.min(hi, Math.max(lo, v)) : (lo + hi) / 2)
+    position[0] = clampV(position[0], size[0] / 2 + T, cabinet.width - size[0] / 2 - T)
+    position[1] = clampV(position[1], size[1] / 2 + TOE, cabinet.height - size[1] / 2 - T / 2)
+    if (position[2] <= cabinet.depth) position[2] = clampV(position[2], size[2] / 2, cabinet.depth - size[2] / 2)
+  }
   return {
     id: uid(),
     type,
     name,
-    size: [...spec.size] as Vec3,
+    size,
     position,
     rotation: [0, 0, 0],
     materialId: spec.material,

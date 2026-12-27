@@ -7,6 +7,8 @@ import { createDefaultProductionSettings, normalizeProductionSettings } from '..
 import { calculateCabinet } from '../engine/calc'
 import { buildSketchCabinet, scaleSketchLayout, sketchView } from '../engine/sketch'
 import { scaleDrawn } from '../engine/drawn'
+import { cabinetBlocks, coveringParts, makeAddedDoor, makeAddedDrawer, makePegboard, pickTargetBlock } from '../engine/components'
+import type { AddDoorOptions } from '../engine/components'
 import { applyCutJobs, buildWorldCutJobs } from '../engine/cut'
 import type { CutJob, CutSpec } from '../engine/cut'
 import { createFreeBoard, createManualBoard } from '../engine/edit'
@@ -148,6 +150,12 @@ interface StudioState {
   toggleDoor: (cabinetId: string, id: string) => void
   updateDrawer: (cabinetId: string, id: string, patch: Partial<Drawer>) => void
   toggleDrawer: (cabinetId: string, id: string) => void
+  /** 组件库：按柜体空余分块自动适配添加一扇门（左开/右开/上翻/下翻/推拉，可玻璃） */
+  addDoor: (cabinetId: string, opts: AddDoorOptions, blockIndex?: number) => void
+  /** 组件库：按柜体空余分块自动适配添加一个抽屉（面板 + 箱体板件） */
+  addDrawer: (cabinetId: string, blockIndex?: number) => void
+  /** 组件库：按柜体空余分块自动适配添加一块带阵列圆孔的洞洞板 */
+  addPegboard: (cabinetId: string, blockIndex?: number) => void
   addHardware: (cabinetId: string, type: Hardware['type']) => void
   updateHardware: (cabinetId: string, id: string, patch: Partial<Hardware>) => void
   removeHardware: (cabinetId: string, id: string) => void
@@ -295,10 +303,33 @@ function resizeSpecialCabinet(c: Cabinet, dims: { width?: number; height?: numbe
     const scaled = scaleSketchLayout(c.sketch, w, h, d)
     const nb = buildSketchCabinet(scaled, { id: c.id, name: c.name, position })
     const manualHw = c.hardware.filter((hw) => !hw.id.startsWith(`${c.id}-hw-`) && !hw.id.startsWith(`${c.id}-gen-`))
+    // 组件库添加 / 板件切割产生的手动门、抽屉、板件（id 不以柜体 id 开头）：随整柜缩放按比例换算位置尺寸并保留
+    const rx = c.width > 0 ? w / c.width : 1
+    const ry = c.height > 0 ? h / c.height : 1
+    const rz = c.depth > 0 ? d / c.depth : 1
+    const sc = (v: number, k: number) => Math.max(1, Math.round(v * k * 10) / 10)
+    const manualPanels = c.panels.filter((x) => !x.id.startsWith(`${c.id}-`)).map((x) => ({
+      ...x,
+      size: [sc(x.size[0], rx), sc(x.size[1], ry), sc(x.size[2], rz)] as Vec3,
+      position: [sc(x.position[0], rx), sc(x.position[1], ry), sc(x.position[2], rz)] as Vec3,
+    }))
+    const manualDoors = c.doors.filter((x) => !x.id.startsWith(`${c.id}-door`)).map((x) => ({
+      ...x,
+      size: [sc(x.size[0], rx), sc(x.size[1], ry), x.size[2]] as Vec3,
+      position: [sc(x.position[0], rx), sc(x.position[1], ry), sc(x.position[2], rz)] as Vec3,
+    }))
+    const manualDrawers = c.drawers.filter((x) => !x.id.startsWith(`${c.id}-drawer`)).map((x) => ({
+      ...x,
+      size: [sc(x.size[0], rx), sc(x.size[1], ry), sc(x.size[2], rz)] as Vec3,
+      position: [sc(x.position[0], rx), sc(x.position[1], ry), sc(x.position[2], rz)] as Vec3,
+    }))
     const next: Cabinet = {
       ...c,
       ...nb,
       position,
+      panels: [...nb.panels, ...manualPanels],
+      doors: [...nb.doors, ...manualDoors],
+      drawers: [...nb.drawers, ...manualDrawers],
       hardware: [...nb.hardware, ...manualHw.filter((hw) => !nb.hardware.some((x) => x.id === hw.id))],
       structure: c.structure,
       annotations: c.annotations,
@@ -928,6 +959,107 @@ export const useStore = create<StudioState>((set, get) => ({
     const prod = findHardwareProduct(st.project?.hardwareProducts, d.productId)
     const max = prod ? Math.max(60, prod.motion.range) : Math.max(150, d.size[2] * 0.8)
     st.updateDrawer(cabinetId, id, { extension: d.extension > 0 ? 0 : max })
+  },
+  addDoor: (cabinetId, opts, blockIndex) => {
+    const st = get()
+    const cab = st.project?.cabinets.find((c) => c.id === cabinetId)
+    if (!cab) return
+    if (cab.freeform) {
+      st.showToast('自由拼装区没有柜体分块：请先选中普通柜体 / 画柜成品，再添加门或抽屉')
+      setTimeout(() => get().showToast(null), 3000)
+      return
+    }
+    const blocks = cabinetBlocks(cab)
+    const target = pickTargetBlock(blocks, 'door', blockIndex)
+    if (!target) {
+      st.showToast('该柜体没有空余分块可加门：可先删除已有门 / 抽屉，或在画柜里划出新的分区')
+      setTimeout(() => get().showToast(null), 3400)
+      return
+    }
+    const door = makeAddedDoor(cab, target, opts, uid(), cab.doors.length + 1)
+    // 替换覆盖目标块的旧门（如整柜默认大门），避免两扇门重叠
+    const cover = coveringParts(cab, target)
+    const coverDoor = new Set(cover.doorIds)
+    // 被替换的规则自动门记入 removedIds：之后改尺寸重算也不会再生成整扇默认门与新门重叠
+    const addedRemoved = cover.doorIds.filter((x) => x.startsWith(`${cabinetId}-`))
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => (c.id === cabinetId ? {
+        ...c,
+        doors: [...c.doors.filter((d) => !coverDoor.has(d.id)), door],
+        removedIds: Array.from(new Set([...(c.removedIds ?? []), ...addedRemoved])),
+      } : c)),
+    }), { recalc: false })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'door', id: door.id } })
+    st.showToast(`已添加「${door.name}」：按分块 ${Math.round(target.w)}×${Math.round(target.h)}mm 自动适配为 ${Math.round(door.size[0])}×${Math.round(door.size[1])}mm`)
+    setTimeout(() => get().showToast(null), 3400)
+  },
+  addDrawer: (cabinetId, blockIndex) => {
+    const st = get()
+    const cab = st.project?.cabinets.find((c) => c.id === cabinetId)
+    if (!cab) return
+    if (cab.freeform) {
+      st.showToast('自由拼装区没有柜体分块：请先选中普通柜体 / 画柜成品，再添加抽屉')
+      setTimeout(() => get().showToast(null), 3000)
+      return
+    }
+    const blocks = cabinetBlocks(cab)
+    const target = pickTargetBlock(blocks, 'drawer', blockIndex)
+    if (!target) {
+      st.showToast('该柜体没有空余分块可加抽屉：可先删除已有门 / 抽屉，或在画柜里划出新的分区')
+      setTimeout(() => get().showToast(null), 3400)
+      return
+    }
+    const { drawer, panels } = makeAddedDrawer(cab, target, uid(), cab.drawers.length + 1)
+    // 替换覆盖目标块的旧门 / 旧抽屉（含抽屉箱体板件），避免重叠
+    const cover = coveringParts(cab, target)
+    const coverDoor = new Set(cover.doorIds)
+    const coverDrawer = new Set(cover.drawerIds)
+    // 被替换的规则自动门 / 抽屉（含抽屉箱体板件）记入 removedIds，重算时不再重复生成
+    const addedRemoved = [
+      ...cover.doorIds.filter((x) => x.startsWith(`${cabinetId}-`)),
+      ...cover.drawerIds.filter((x) => x.startsWith(`${cabinetId}-`)),
+      ...cab.panels.filter((x) => x.groupId && coverDrawer.has(x.groupId) && x.id.startsWith(`${cabinetId}-`)).map((x) => x.id),
+    ]
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => (c.id === cabinetId ? {
+        ...c,
+        doors: c.doors.filter((d) => !coverDoor.has(d.id)),
+        drawers: [...c.drawers.filter((d) => !coverDrawer.has(d.id)), drawer],
+        panels: [...c.panels.filter((x) => !(x.groupId && coverDrawer.has(x.groupId))), ...panels],
+        removedIds: Array.from(new Set([...(c.removedIds ?? []), ...addedRemoved])),
+      } : c)),
+    }), { recalc: false })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id: drawer.id } })
+    st.showToast(`已添加「${drawer.name}」：按分块 ${Math.round(target.w)}×${Math.round(target.h)}mm 自动适配为 ${Math.round(drawer.size[0])}×${Math.round(drawer.size[1])}mm（含抽屉面板 / 侧板 / 底板）`)
+    setTimeout(() => get().showToast(null), 3400)
+  },
+  addPegboard: (cabinetId, blockIndex) => {
+    const st = get()
+    const cab = st.project?.cabinets.find((c) => c.id === cabinetId)
+    if (!cab) return
+    if (cab.freeform) {
+      st.showToast('洞洞板需要柜体分块：请先选中普通柜体 / 画柜成品；自由拼装区可用「自定义板件」拼装')
+      setTimeout(() => get().showToast(null), 3400)
+      return
+    }
+    const blocks = cabinetBlocks(cab)
+    const target = pickTargetBlock(blocks, 'pegboard', blockIndex)
+    if (!target) {
+      st.showToast('该柜体没有空余分块可挂洞洞板：可先删除已有门 / 抽屉，或选中已有柜体分块')
+      setTimeout(() => get().showToast(null), 3400)
+      return
+    }
+    const n = cab.panels.filter((p) => p.name.startsWith('洞洞板')).length + 1
+    const panel = makePegboard(cab, target, uid(), n === 1 ? '洞洞板' : `洞洞板 ${n}`)
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => (c.id === cabinetId ? { ...c, panels: [...c.panels, panel] } : c)),
+    }), { recalc: false })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: panel.id } })
+    st.showToast(`已添加「${panel.name}」：按分块 ${Math.round(target.w)}×${Math.round(target.h)}mm 自动适配为 ${Math.round(panel.size[0])}×${Math.round(panel.size[1])}mm（${panel.holes?.length ?? 0} 个阵列圆孔）`)
+    setTimeout(() => get().showToast(null), 3400)
   },
   addHardware: (cabinetId, type) => {
     const st = get()

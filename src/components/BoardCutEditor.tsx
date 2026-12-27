@@ -100,8 +100,9 @@ export function BoardCutEditor() {
     updateCabinet(cabinet.id, { panels: res.cabinet.panels, removedIds: res.cabinet.removedIds })
     const keptCount = res.created.length
     useStore.getState().selectPart(keptCount ? { kind: 'panel', id: res.created[0].id } : null)
+    const totalPieces = plan.pieces.length
     showToast(keptCount
-      ? `已按笔触分块：保留 ${keptCount} 块 · 丢弃 ${res.removedCount} 块（原 ${panel.name} 已${res.removedId ? '替换为手动板件' : '更新'}）`
+      ? `已按笔触分块：保留 ${keptCount}/${totalPieces} 块${res.removedCount === 0 ? '（全部保留：整体已变为多块独立板件）' : ` · 丢弃 ${res.removedCount} 块`}（原 ${panel.name} 已${res.removedId ? '替换为手动板件' : '更新'}）`
       : `已丢弃整块 ${panel.name}`)
     closeBoardCut()
   }
@@ -222,7 +223,11 @@ export function BoardCutEditor() {
             </div>
             {plan?.ok && (
               <>
-                <div className="bc-section-title"><Scissors size={13} /> 自动分块（勾选保留，取消丢弃）</div>
+                <div className="bc-section-title"><Scissors size={13} /> 自动分块（勾选保留部分；也可全部保留，只是把整体变成多块独立板件）</div>
+                <div className="button-row compact bc-keep-actions">
+                  <button type="button" className="btn outline small" data-bc-keep-all onClick={() => setKeep(plan.pieces.map(() => true))}>全部保留（整体变分块）</button>
+                  <button type="button" className="btn ghost small" data-bc-keep-default onClick={() => setKeep(plan.pieces.map((x) => x.defaultKeep))}>恢复默认勾选</button>
+                </div>
                 <div className="bc-pieces">
                   {plan.pieces.map((pc, i) => (
                     <label key={pc.key} className={`bc-piece ${keep[i] ? 'on' : 'off'}`} data-bc-piece-row={i}>
@@ -239,7 +244,7 @@ export function BoardCutEditor() {
                   ))}
                 </div>
                 <ul className="bc-notes">
-                  <li>{plan.recKind === 'circle' ? '保留主板 = 带圆孔的真实板件；圆片默认丢弃，也可勾选保留作独立圆板。' : '保留的分块各自成为独立真实板件，可继续拖动 / 改尺寸 / 生产下料。'}</li>
+                  <li>{plan.recKind === 'circle' ? '保留主板 = 带圆孔的真实板件；圆片默认丢弃，也可勾选或点「全部保留」把圆片也留作独立圆板。' : '只勾选一块 = 按笔触裁成新形状；两块都勾选（默认 / 全部保留）= 整体变成两块独立板件，可各自拖动 / 改尺寸 / 下料。'}</li>
                   <li>圆弧边会按真实圆弧生成精确多边形轮廓（48 段以内），不是视觉贴图。</li>
                 </ul>
               </>
