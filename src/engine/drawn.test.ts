@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { CATALOG } from '../data/catalog'
 import { createCabinet } from '../data/factory'
 import { calculateCabinet } from './calc'
-import { buildDrawnHardware, classifyDrawnStroke, type DrawnMode } from './drawn'
+import { buildDrawnHardware, classifyDrawnStroke, scaleDrawn, type DrawnMode } from './drawn'
 import type { Cabinet, DrawnStructure, DrawnUnit, Vec2 } from '../types'
 
 function baseCab(mode: DrawnMode, drawn: Partial<DrawnStructure>): Cabinet {
@@ -240,4 +240,34 @@ describe('手绘结构生成真实五金', () => {
     expect(cab.doors).toHaveLength(0)
     expect(cab.hardware.every((h) => h.id.startsWith(`${cab.id}-drawn-`))).toBe(true)
   })
+
+describe('手绘结构 · 整柜缩放 scaleDrawn', () => {
+  it('按比例缩放全部笔触部件坐标并保持截面参数', () => {
+    const d: DrawnStructure = {
+      mode: 'metal', width: 1800, height: 2400, depth: 600, postSize: 35, shelfDepth: 450,
+      units: [U('u1', 'upright', 300, 0, 300, 2200), U('s1', 'shelf', 200, 1000, 1500, 1000)],
+    }
+    const s = scaleDrawn(d, 900, 1200, 400)
+    expect(s.width).toBe(900)
+    expect(s.height).toBe(1200)
+    expect(s.depth).toBe(400)
+    expect(s.postSize).toBe(35)
+    expect(s.shelfDepth).toBe(450)
+    expect(s.units[0]).toMatchObject({ x1: 150, x2: 150, y1: 0, y2: 1100 })
+    expect(s.units[1]).toMatchObject({ x1: 100, x2: 750, y1: 500, y2: 500 })
+  })
+
+  it('缩放后的手绘柜体重算生成匹配新尺寸的真实五金', () => {
+    const cab = baseCab('metal', { units: [U('u1', 'upright', 300, 0, 300, 2200), U('s1', 'shelf', 200, 1000, 1500, 1000)] })
+    const scaled = { ...cab, width: 900, height: 1200, depth: 400, drawn: scaleDrawn(cab.drawn!, 900, 1200, 400) }
+    const out = calculateCabinet(scaled)
+    expect(out.hardware.some((h) => h.type === 'floorUpright')).toBe(true)
+    const post = out.hardware.find((h) => h.type === 'floorUpright')!
+    expect(post.size[1]).toBeCloseTo(1100, 0)
+    expect(post.position[1]).toBeCloseTo(550, 0)
+    const shelf = out.hardware.find((h) => h.type === 'wireShelf')!
+    expect(shelf.position[1]).toBeCloseTo(500, 1)
+    expect(shelf.size[0]).toBeLessThan(900)
+  })
+})
 })

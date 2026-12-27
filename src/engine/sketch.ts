@@ -368,6 +368,49 @@ export function cloneSketchLayout(layout: SketchLayout): SketchLayout {
   }
 }
 
+/**
+ * 整柜拖动缩放（3D/2D 缩放手柄 / 改宽高深）：按比例缩放分区线与尺寸，
+ * 并把用户手动指定的分区功能、柜门开启方式 / 玻璃门设置按归一化位置映射到新格子，尽量保留。
+ */
+export function scaleSketchLayout(layout: SketchLayout, width: number, height: number, depth: number): SketchLayout {
+  const W = Math.max(300, Math.round(width))
+  const H = Math.max(300, Math.round(height))
+  const D = Math.max(150, Math.round(depth))
+  const ow = Math.max(1, layout.width), oh = Math.max(1, layout.height), od = Math.max(1, layout.depth)
+  const rx = W / ow, ry = H / oh
+  const oldCells = sketchView(layout)
+  const lines: SketchLine[] = layout.lines.map((l) => l.dir === 'h'
+    ? { ...l, pos: Math.round(l.pos * ry), a: Math.round(l.a * rx), b: Math.round(l.b * rx) }
+    : { ...l, pos: Math.round(l.pos * rx), a: Math.round(l.a * ry), b: Math.round(l.b * ry) })
+  const base: SketchLayout = { ...cloneSketchLayout(layout), width: W, height: H, depth: D, lines, overrides: {}, cellOpts: {} }
+  const keptLines = pruneLines(W, H, lines)
+  const out: SketchLayout = { ...base, lines: keptLines }
+  const newCells = sketchView(out)
+  const findNew = (c: SketchCellRect): SketchCellRect | undefined => {
+    const nx = ((c.x0 + c.x1) / 2) / ow * W
+    const ny = ((c.y0 + c.y1) / 2) / oh * H
+    return newCells.find((n) => nx >= n.x0 - 0.5 && nx <= n.x1 + 0.5 && ny >= n.y0 - 0.5 && ny <= n.y1 + 0.5)
+  }
+  const overrides: Record<string, SketchModule> = {}
+  for (const oc of oldCells) {
+    const ov = layout.overrides?.[oc.key]
+    if (!ov || ov === 'auto') continue
+    const nc = findNew(oc)
+    if (nc) overrides[nc.key] = ov
+  }
+  const cellOpts: NonNullable<SketchLayout['cellOpts']> = {}
+  for (const oc of oldCells) {
+    const opt = layout.cellOpts?.[oc.key]
+    if (!opt) continue
+    const nc = findNew(oc)
+    if (nc) cellOpts[nc.key] = { ...opt }
+  }
+  out.overrides = overrides
+  out.cellOpts = cellOpts
+  void od
+  return out
+}
+
 export function exampleSketchLines(): SketchLine[] {
   return [
     { id: 'ex-1', dir: 'h', pos: 1750, a: 0, b: 1800 },

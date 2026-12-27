@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload, AlertTriangle, Wrench, Check, Circle, Square, Trash2, Pentagon, PenLine } from 'lucide-react'
+import { ChevronDown, Info, Ruler, Sparkles, Plus, Minus, RotateCw, MessageSquarePlus, Type, Unlink, Copy, Upload, AlertTriangle, Wrench, Check, Circle, Square, Trash2, Pentagon, PenLine, Maximize2 } from 'lucide-react'
 import { RULES } from '../engine/calc'
 import { DOOR_TYPES, SHAPES } from '../data/catalog'
 import { COLOR_SWATCHES, MATERIAL_TYPE_LABELS, defaultSurface, needsSecondColor } from '../data/materials'
@@ -68,7 +68,7 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
   const {
     updateCabinet, updatePanel, updateDoor, updateDrawer, updateHardware, removePanel, removeHardware,
     toggleDoor, toggleDrawer, addAnnotation, updateAnnotation, removeAnnotation, selectPart,
-    addHardwareProduct, clearFitResult, setOutlineOpen, openSketch, openDrawn,
+    addHardwareProduct, clearFitResult, setOutlineOpen, openSketch, openDrawn, openCabinetEditor,
   } = useStore()
   const cabinet = project?.cabinets.find((c) => c.id === cabinetId)
 
@@ -205,6 +205,12 @@ export function PropertiesPanel({ onAISettings }: { onAISettings: () => void }) 
             <NumberField label="竖隔板" value={cabinet.dividerCount} step={1} min={0} suffix="块" onChange={(v) => updateCabinet(cabinet.id, { dividerCount: Math.round(v) })} />
             <NumberField label="抽屉数量" value={cabinet.drawerCount} step={1} min={0} suffix="个" onChange={(v) => updateCabinet(cabinet.id, { drawerCount: Math.round(v) })} />
           </div>
+          <div className="button-row">
+            <button className="btn outline small full" data-open-cabinet-quick onClick={() => openCabinetEditor(cabinet.id)} title="弹窗修改宽/高/深、柜体类型与结构参数；也可在 2D/3D 双击柜体，或选中后直接拖 6 向缩放手柄改变宽、高、深">
+              <Maximize2 size={13} /> 快速编辑尺寸与形状（宽 / 高 / 深 · 双击柜体也可打开）
+            </button>
+          </div>
+          <p className="field-note">拖动手柄改大小：3D 中选中柜体或部件后拖 6 个圆点（红 X 宽 / 绿 Y 高 / 蓝 Z 深），2D 中拖蓝色方形手柄（正/侧/俯视图分别对应宽 / 高 / 深）；双击板件可进入板件笔触编辑改尺寸与形状。</p>
         </Section>
         )}
 

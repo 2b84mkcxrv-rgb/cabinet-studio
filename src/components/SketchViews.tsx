@@ -113,7 +113,7 @@ export function SketchLayer({ doc, cells, selectedKey, showHints }: {
         {doc.lines.map((l) => {
           const r = lineBox(l, H, wall)
           return (
-            <g key={l.id} data-sketch-line={l.id}>
+            <g key={l.id} data-sketch-line={l.id} data-line-dir={l.dir} data-line-pos={Math.round(l.pos)} data-line-len={Math.round(l.b - l.a)} data-line-free={l.free ? 1 : 0}>
               <rect x={r.x + 3} y={r.y + 4} width={r.w} height={r.h} rx={3} fill="#0d141c" opacity={0.28} />
               <rect x={r.x} y={r.y} width={r.w} height={r.h} rx={3} fill="url(#sk-wall)" stroke="#c4cdd7" strokeWidth={1.5} />
               <rect x={r.x + (l.dir === 'v' ? 2 : 2)} y={r.y + 2} width={l.dir === 'v' ? Math.max(1, r.w - 4) : r.w - 4} height={l.dir === 'v' ? r.h - 4 : Math.max(1, r.h - 4)} rx={2} fill="#ffffff" opacity={l.dir === 'v' ? 0.55 : 0.7} />

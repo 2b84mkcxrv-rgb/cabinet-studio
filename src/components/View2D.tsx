@@ -17,6 +17,11 @@ type View2DId = Exclude<ViewMode, '3d'>
 const PAD = 40
 const HANDLE = 28
 
+/** 专属编辑器柜体（画柜 / 手绘结构 / 异形轮廓）双击任意部件都回到自己的编辑器 */
+function opensOwnEditor(c: Cabinet): boolean {
+  return !!(c.sketch || c.drawn || c.shape === 'custom' || c.outlineDir || (c.outline?.length ?? 0) > 4 || c.contour)
+}
+
 const KIND_COLOR: Record<string, string> = {
   leftSide: '#d9b98c', rightSide: '#d9b98c', top: '#c9a878', bottom: '#c9a878',
   back: '#b8a68c', fixedShelf: '#e0c9a4', adjustableShelf: '#e8d6b4', divider: '#d0b38b',
@@ -42,7 +47,7 @@ type DragState =
   | {
       type: 'part'
       cabinetId: string
-      kind: 'panel' | 'door'
+      kind: 'panel' | 'door' | 'hardware'
       id: string
       axis: 0 | 1 | 2
       sign: 1 | -1
@@ -417,7 +422,7 @@ export function View2D({ view }: Props) {
   }
 
   const dragStartPart = (
-    e: React.PointerEvent<SVGElement>, cabinet: Cabinet, kind: 'panel' | 'door', id: string,
+    e: React.PointerEvent<SVGElement>, cabinet: Cabinet, kind: 'panel' | 'door' | 'hardware', id: string,
     size: Vec3, position: Vec3, axis: 0 | 1 | 2, sign: 1 | -1,
   ) => {
     e.stopPropagation()
@@ -530,7 +535,7 @@ export function View2D({ view }: Props) {
   /** 渲染缩放手柄（手写笔可拖）：四边中点 */
   // 手柄按图纸字号放大，保证在平板/手机上用手写笔也容易点中
   const handleSize = Math.max(HANDLE, fs * 0.95)
-  const partHandles = (c: Cabinet, kind: 'panel' | 'door', id: string, size: Vec3, position: Vec3, rect: { x: number; y: number; w: number; h: number }) => {
+  const partHandles = (c: Cabinet, kind: 'panel' | 'door' | 'hardware', id: string, size: Vec3, position: Vec3, rect: { x: number; y: number; w: number; h: number }) => {
     if (tool !== 'select' || selectScope !== 'part' || view === 'outline') return null
     const av = axisView(view)
     const midX = rect.x + rect.w / 2
@@ -556,7 +561,8 @@ export function View2D({ view }: Props) {
   }
 
   const cabinetHandles = (c: Cabinet, rect: { x: number; y: number; w: number; h: number }) => {
-    if (tool !== 'select' || selectScope !== 'whole' || view === 'outline') return null
+    // 整体作用域，或刚生成/选中柜体且没有选中具体部件（组件作用域）时也显示整柜手柄，方便直接拖动改宽/高/深
+    if (tool !== 'select' || view === 'outline' || !(selectScope === 'whole' || !selection)) return null
     const av = axisView(view)
     const midX = rect.x + rect.w / 2
     const midY = rect.y + rect.h / 2
@@ -641,7 +647,14 @@ export function View2D({ view }: Props) {
                   if (selectScope === 'whole') { selectPart(null); return }
                   selectPart({ kind: 'panel', id: p.id })
                 }}
-                onDoubleClick={(e) => { if (drawerId) { e.stopPropagation(); toggleDrawer(c.id, drawerId) } }}
+                onDoubleClick={(e) => {
+                  e.stopPropagation()
+                  if (tool === 'add' || tool === 'cut' || tool === 'openclose') return
+                  const s = useStore.getState()
+                  if (tool === 'select' && (selectScope === 'whole' || opensOwnEditor(c))) { s.openCabinetEditor(c.id); return }
+                  if (drawerId) toggleDrawer(c.id, drawerId)
+                  else if (tool === 'select' && selectScope === 'part') s.openBoardCut(c.id, p.id)
+                }}
                 className="svg-part">
                 {poly
                   ? <polygon points={poly} fill={color} stroke={isPartSel ? '#2f7de1' : (tool === 'openclose' && drawerId ? '#2f7de1' : '#8b939d')} strokeWidth={isPartSel ? 2 : (tool === 'openclose' && drawerId ? 1.4 : 0.7)} opacity={p.visible ? 1 : 0.25} />
@@ -681,7 +694,11 @@ export function View2D({ view }: Props) {
               : null
             const hasPoly = !!(facePoly || doorPoly)
             return <g key={d.id} data-door-id={d.id} data-open={d.isOpen ? '1' : '0'} data-door-shape={hasPoly ? 'polygon' : 'rect'} data-door-openings={d.openings?.length ?? 0} onPointerDown={(e) => startMove(e, c, 'door', d.id, d.position)} onClick={(e) => pickPart(c, e, 'door', d.id)}
-              onDoubleClick={(e) => { e.stopPropagation(); toggleDoor(c.id, d.id) }}>
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                if (tool === 'select' && (selectScope === 'whole' || opensOwnEditor(c))) { useStore.getState().openCabinetEditor(c.id); return }
+                toggleDoor(c.id, d.id)
+              }}>
               {facePoly
                 ? <polygon points={facePoly} fill={dm.color} stroke={isSel ? '#2f7de1' : (tool === 'openclose' ? '#2f7de1' : (dm.opacity < 1 ? '#2f7de1' : '#6f7b88'))} strokeWidth={isSel ? 2 : (tool === 'openclose' ? 1.4 : 1)} opacity={doorOpacity} />
                 : doorPoly
@@ -701,12 +718,20 @@ export function View2D({ view }: Props) {
             const x = view === 'side' ? h.position[2] - rw / 2 : h.position[0] - rw / 2
             const y = view === 'top' ? h.position[2] - rh / 2 : c.height - (h.position[1] + h.size[1] / 2)
             const [rx, ry] = toSvg(sxp + x, syp + y)
-            const isSel = selection?.id === h.id
+            const isSel = selection?.kind === 'hardware' && selection.id === h.id
             return (
-              <g key={h.id} data-part-id={h.id} data-part-kind="hardware" onPointerDown={(e) => startMove(e, c, 'hardware', h.id, h.position)} onClick={(e) => pickPart(c, e, 'hardware', h.id)} className="svg-part">
-                <rect x={rx} y={ry} width={Math.max(6, rw)} height={Math.max(6, rh)} fill="none"
+              <g key={h.id} data-part-id={h.id} data-part-kind="hardware" onPointerDown={(e) => startMove(e, c, 'hardware', h.id, h.position)} onClick={(e) => pickPart(c, e, 'hardware', h.id)}
+                onDoubleClick={(e) => {
+                  e.stopPropagation()
+                  if (tool === 'add' || tool === 'cut' || tool === 'openclose') return
+                  const s = useStore.getState()
+                  if (tool === 'select' && (selectScope === 'whole' || opensOwnEditor(c))) s.openCabinetEditor(c.id)
+                  else if (tool === 'select' && selectScope === 'part') s.selectPart({ kind: 'hardware', id: h.id })
+                }} className="svg-part">
+                <rect x={rx} y={ry} width={Math.max(6, rw)} height={Math.max(6, rh)} fill="none" pointerEvents="all"
                   stroke={isSel ? '#d9534f' : '#5b6b7b'} strokeWidth={isSel ? 2.2 : 1} strokeDasharray="5 3" opacity={h.visible ? 0.9 : 0.3} />
                 {view === 'structure' && rw > fs * 7 && <text x={rx + fs * 0.28} y={ry + fs * 0.9} fontSize={fs * 0.66} fill="#3f5b74">{h.name}</text>}
+                {isSel && tool === 'select' && selectScope === 'part' && (overlayHandles.push(<g key={`hh-${h.id}`}>{partHandles(c, 'hardware', h.id, h.size, h.position, { x: rx, y: ry, w: Math.max(6, rw), h: Math.max(6, rh) })}</g>), null)}
               </g>
             )
           })
@@ -792,7 +817,7 @@ export function View2D({ view }: Props) {
               )}
               {view !== 'top' && view !== 'outline' && showDoors && doorRects}
               {view !== 'outline' && hwRects}
-              {selectScope === 'whole' && isSelected && view !== 'outline' && !c.freeform && (overlayHandles.push(<g key={`ch-${c.id}`}>{cabinetHandles(c, cabinetRectSvg())}</g>), null)}
+              {(selectScope === 'whole' || !selection) && isSelected && view !== 'outline' && !c.freeform && (overlayHandles.push(<g key={`ch-${c.id}`}>{cabinetHandles(c, cabinetRectSvg())}</g>), null)}
               {isSelected && !c.freeform && settings?.dimensionsVisible !== false && view === 'front' && (
                 <g>
                   <Dim fs={fs} x1={ox} y1={oy + c.height + fs * 0.6} x2={ox + c.width} y2={oy + c.height + fs * 0.6} label={`${c.width} mm`} />
@@ -813,6 +838,8 @@ export function View2D({ view }: Props) {
         {cutPreview && (() => {
           const [x1, y1] = toSvg(cutPreview.x1, cutPreview.y1)
           const [x2, y2] = toSvg(cutPreview.x2, cutPreview.y2)
+          // 划线长度按图纸真实 mm（相对柜体实际尺寸），不是屏幕像素长度
+          const cutLen = Math.round(Math.hypot(cutPreview.x2 - cutPreview.x1, cutPreview.y2 - cutPreview.y1))
           const mx = (x1 + x2) / 2
           const my = (y1 + y2) / 2
           const py = cutPreview.y1 === cutPreview.y2 ? my - fs * 0.75 : my
@@ -823,10 +850,10 @@ export function View2D({ view }: Props) {
               <circle cx={x1} cy={y1} r={8} className="cut-preview-dot" />
               <circle cx={x2} cy={y2} r={8} className="cut-preview-dot" />
               {cutPreview.count !== undefined && (
-                <text x={px} y={py} textAnchor="middle" fontSize={fs * 0.92} fontWeight={700}
+                <text x={px} y={py} textAnchor="middle" fontSize={fs * 0.92} fontWeight={700} data-cut-live-len={cutLen}
                   paintOrder="stroke" stroke="#ffffff" strokeWidth={fs * 0.3} strokeLinejoin="round"
                   fill={cutPreview.count > 0 ? '#1d4ed8' : '#b45309'}>
-                  {cutPreview.count > 0 ? `将一分为二 ${cutPreview.count} 块` : '未穿过可切板件'}
+                  {cutPreview.count > 0 ? `长 ${cutLen} mm · 将一分为二 ${cutPreview.count} 块` : `长 ${cutLen} mm · 未穿过可切板件`}
                 </text>
               )}
             </g>

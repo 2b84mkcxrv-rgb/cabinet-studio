@@ -5,7 +5,8 @@ import type {
 import { DEFAULT_MATERIALS } from '../data/materials'
 import { createDefaultProductionSettings, normalizeProductionSettings } from '../data/production'
 import { calculateCabinet } from '../engine/calc'
-import { sketchView } from '../engine/sketch'
+import { buildSketchCabinet, scaleSketchLayout, sketchView } from '../engine/sketch'
+import { scaleDrawn } from '../engine/drawn'
 import { applyCutJobs, buildWorldCutJobs } from '../engine/cut'
 import type { CutJob, CutSpec } from '../engine/cut'
 import { createFreeBoard, createManualBoard } from '../engine/edit'
@@ -75,6 +76,11 @@ interface StudioState {
   cameraFocus: { id: string; nonce: number } | null
   openDrawn: (cabinetId?: string | null) => void
   closeDrawn: () => void
+  /** 快速编辑弹窗：普通柜体（非自由画柜/手绘结构/异形）的 id */
+  cabinetQuick: string | null
+  /** 双击柜体打开对应的编辑器：画柜→画柜工坊；手绘→手绘工坊；异形→轮廓编辑器；普通柜→尺寸形状快速编辑 */
+  openCabinetEditor: (cabinetId: string) => void
+  closeCabinetQuick: () => void
   /** 提交手绘结构：同 id 更新手绘柜体，否则新建并自动匹配五金；选中并回到 3D */
   commitDrawn: (input: { cabinetId?: string | null; drawn: DrawnStructure; name?: string }) => string | null
   /** 选择目标：part=点击选部件，whole=点击选整个柜体（改色/删除/切割等作用于整柜） */
@@ -279,6 +285,43 @@ function isGeneratedPartId(cabinetId: string, id: string): boolean {
   return id.startsWith(`${cabinetId}-`)
 }
 
+/** 自由画柜 / 手绘结构柜体：尺寸变化时按比例缩放草图/笔触布局并重建真实板件与五金（保留手动五金与备注） */
+function resizeSpecialCabinet(c: Cabinet, dims: { width?: number; height?: number; depth?: number; position?: Vec3 }): Cabinet {
+  const w = Math.max(300, Math.round(dims.width ?? c.width))
+  const h = Math.max(300, Math.round(dims.height ?? c.height))
+  const d = Math.max(150, Math.round(dims.depth ?? c.depth))
+  const position = [...(dims.position ?? c.position)] as Vec3
+  if (c.sketch) {
+    const scaled = scaleSketchLayout(c.sketch, w, h, d)
+    const nb = buildSketchCabinet(scaled, { id: c.id, name: c.name, position })
+    const manualHw = c.hardware.filter((hw) => !hw.id.startsWith(`${c.id}-hw-`) && !hw.id.startsWith(`${c.id}-gen-`))
+    const next: Cabinet = {
+      ...c,
+      ...nb,
+      position,
+      hardware: [...nb.hardware, ...manualHw.filter((hw) => !nb.hardware.some((x) => x.id === hw.id))],
+      structure: c.structure,
+      annotations: c.annotations,
+      removedIds: [],
+    }
+    return calculateCabinet(next)
+  }
+  if (c.drawn) {
+    const drawn = scaleDrawn(c.drawn, w, h, d)
+    const next: Cabinet = {
+      ...c,
+      width: w,
+      height: h,
+      depth: d,
+      position,
+      drawn,
+      outline: [[0, 0], [w, 0], [w, d], [0, d]],
+    }
+    return calculateCabinet(next)
+  }
+  return calculateCabinet({ ...c, width: w, height: h, depth: d, position })
+}
+
 export const useStore = create<StudioState>((set, get) => ({
   project: null,
   meta: [],
@@ -301,6 +344,7 @@ export const useStore = create<StudioState>((set, get) => ({
   sketchCabinetId: null,
   drawnOpen: false,
   drawnCabinetId: null,
+  cabinetQuick: null,
   cameraFocus: null,
   selectScope: 'part',
   addKind: 'shelf',
@@ -456,6 +500,22 @@ export const useStore = create<StudioState>((set, get) => ({
         const next = { ...c, ...patch }
         // 切换结构类型时清空已删除记录，重新生成完整结构
         if (patch.structure && patch.structure.type !== c.structure?.type) next.removedIds = []
+        // 自由画柜 / 手绘结构柜体：改宽高深时按比例缩放草图/笔触并重建真实板件与五金
+        if (recalc && (c.sketch || c.drawn) && ('width' in patch || 'height' in patch || 'depth' in patch)) {
+          const resized = resizeSpecialCabinet(c, { width: next.width, height: next.height, depth: next.depth, position: next.position })
+          return {
+            ...next,
+            ...resized,
+            name: next.name,
+            materialId: next.materialId,
+            structure: next.structure,
+            annotations: next.annotations,
+            rotationY: next.rotationY,
+            visible: next.visible,
+            locked: next.locked,
+            removedIds: next.removedIds === c.removedIds ? resized.removedIds : next.removedIds,
+          }
+        }
         return recalc ? calculateCabinet(next) : next
       }),
     }), { recalc: false })
@@ -483,6 +543,26 @@ export const useStore = create<StudioState>((set, get) => ({
     set({ drawnOpen: true, drawnCabinetId: cabinetId ?? null })
   },
   closeDrawn: () => set({ drawnOpen: false, drawnCabinetId: null }),
+  closeCabinetQuick: () => set({ cabinetQuick: null }),
+  openCabinetEditor: (cabinetId) => {
+    const s = get()
+    const cab = s.project?.cabinets.find((c) => c.id === cabinetId)
+    if (!cab) return
+    set({ selectedCabinetId: cabinetId })
+    if (cab.freeform) {
+      set({ selection: null, selectScope: 'part' })
+      s.showToast('自由拼装区：双击单块板件可编辑形状 / 改尺寸；点选板件后拖蓝色圆点可改宽 / 高 / 厚')
+      setTimeout(() => get().showToast(null), 2800)
+      return
+    }
+    if (cab.sketch) { set({ sketchOpen: true, sketchCabinetId: cabinetId, selection: null }); return }
+    if (cab.drawn) { set({ drawnOpen: true, drawnCabinetId: cabinetId, selection: null }); return }
+    if (cab.shape === 'custom' || cab.outlineDir || (cab.outline?.length ?? 0) > 4 || cab.contour) {
+      set({ outlineOpen: true, selection: null })
+      return
+    }
+    set({ cabinetQuick: cabinetId, selection: null, selectScope: 'whole' })
+  },
   commitDrawn: ({ cabinetId, drawn, name }) => {
     const state = get()
     const project = state.project
@@ -771,7 +851,9 @@ export const useStore = create<StudioState>((set, get) => ({
     return {
       project: {
         ...s.project,
-        cabinets: s.project.cabinets.map((c) => (c.id === id ? calculateCabinet({ ...c, ...patch }) : c)),
+        cabinets: s.project.cabinets.map((c) => (c.id === id
+          ? (c.sketch || c.drawn ? resizeSpecialCabinet(c, patch) : calculateCabinet({ ...c, ...patch }))
+          : c)),
       },
     }
   }),

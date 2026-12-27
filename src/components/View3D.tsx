@@ -306,6 +306,23 @@ interface PartProps {
   startDrag: (state: Omit<DragState, 'startX' | 'startY' | 'moved'>, e: { clientX: number; clientY: number }) => void
 }
 
+/** 这些柜体有专属编辑器（画柜 / 手绘结构 / 异形轮廓），双击柜体或任一部件都直接回到对应编辑器 */
+function cabinetOpensOwnEditor(cab: Cabinet): boolean {
+  return !!(cab.sketch || cab.drawn || cab.shape === 'custom' || cab.outlineDir || (cab.outline?.length ?? 0) > 4 || cab.contour)
+}
+
+/** 双击部件/柜体：整体作用域或专属编辑器柜体→打开对应编辑器；组件作用域→面板编辑形状、门/抽屉开合、五金选中 */
+function handlePartDoubleClick(cabinetId: string, part: { kind: 'panel' | 'door' | 'drawer' | 'hardware'; id?: string }) {
+  const s = useStore.getState()
+  if (s.tool === 'add' || s.tool === 'cut' || s.tool === 'openclose') return
+  const cab = s.project?.cabinets.find((c) => c.id === cabinetId)
+  if (s.selectScope === 'whole' || (cab && cabinetOpensOwnEditor(cab))) { s.openCabinetEditor(cabinetId); return }
+  if (part.kind === 'door' && part.id) s.toggleDoor(cabinetId, part.id)
+  else if (part.kind === 'drawer' && part.id) s.toggleDrawer(cabinetId, part.id)
+  else if (part.kind === 'panel' && part.id) s.openBoardCut(cabinetId, part.id)
+  else if (part.kind === 'hardware' && part.id) s.selectPart({ kind: 'hardware', id: part.id })
+}
+
 function PanelMesh({ panel, materials, wireframe, selected, onSelect, startDrag, cabinet }: PartProps & { panel: Panel; materials: Material[] }) {
   const geometry = useMemo(() => {
     if (!panel.shapePoints?.length) return null
@@ -319,7 +336,7 @@ function PanelMesh({ panel, materials, wireframe, selected, onSelect, startDrag,
       rotation={panel.rotation}
       visible={panel.visible}
       onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
-      onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().openBoardCut(cabinet.id, panel.id) }}
+      onDoubleClick={(e) => { e.stopPropagation(); handlePartDoubleClick(cabinet.id, { kind: 'panel', id: panel.id }) }}
       onPointerDown={(e) => {
         const tool = useStore.getState().tool
         if (tool !== 'move' && tool !== 'rotate') return
@@ -375,7 +392,7 @@ function DoorMesh({ door, materials, wireframe, selected, onSelect, cabinet }: P
         <mesh
           position={isVertical ? [0, h / 2, 0] : [hingeSign * w / 2, 0, 0]}
           onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
-          onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().toggleDoor(cabinet.id, door.id) }}
+          onDoubleClick={(e) => { e.stopPropagation(); handlePartDoubleClick(cabinet.id, { kind: 'door', id: door.id }) }}
           castShadow
           receiveShadow
         >
@@ -425,7 +442,7 @@ function DrawerMesh({ drawer, panels, materials, wireframe, selected, onSelect, 
       <group
         position={v3(drawer.position)}
         onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
-        onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().toggleDrawer(cabinet.id, drawer.id) }}
+        onDoubleClick={(e) => { e.stopPropagation(); handlePartDoubleClick(cabinet.id, { kind: 'drawer', id: drawer.id }) }}
       >
         <DrawerProduct3D drawer={drawer} product={product} materialColor={materialColor} wireframe={wireframe} selected={selected} />
       </group>
@@ -443,7 +460,7 @@ function DrawerMesh({ drawer, panels, materials, wireframe, selected, onSelect, 
               rotation={p.rotation}
               visible={p.visible}
               onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
-              onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().toggleDrawer(cabinet.id, drawer.id) }}
+              onDoubleClick={(e) => { e.stopPropagation(); handlePartDoubleClick(cabinet.id, { kind: 'drawer', id: drawer.id }) }}
               castShadow
             >
               <boxGeometry args={v3(p.size)} />
@@ -454,7 +471,7 @@ function DrawerMesh({ drawer, panels, materials, wireframe, selected, onSelect, 
         })}
         <mesh position={[0, 0, mmToM(drawer.size[2] / 2 + 60)]}
           onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
-          onDoubleClick={(e) => { e.stopPropagation(); useStore.getState().toggleDrawer(cabinet.id, drawer.id) }}>
+          onDoubleClick={(e) => { e.stopPropagation(); handlePartDoubleClick(cabinet.id, { kind: 'drawer', id: drawer.id }) }}>
           <boxGeometry args={[mmToM(drawer.size[0] * 0.35), mmToM(18), mmToM(24)]} />
           <meshStandardMaterial color="#b9a077" metalness={0.8} roughness={0.3} />
         </mesh>
@@ -724,6 +741,7 @@ function HardwareMesh({ hardware, materials, wireframe, selected, onSelect, star
       position={v3(hardware.position)}
       rotation={hardware.rotation}
       onClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; onSelect(e) }}
+      onDoubleClick={(e) => { e.stopPropagation(); if (clickDelta(e) > 6) return; handlePartDoubleClick(cabinet.id, { kind: 'hardware', id: hardware.id }) }}
       onPointerDown={(e) => {
         const tool = useStore.getState().tool
         if (tool !== 'move' && tool !== 'rotate') return
@@ -817,7 +835,7 @@ function AnnotationLabel({ cabinet, annotation, selected, onSelect, startDrag }:
 
 interface ResizeTarget {
   type: 'cabinet' | 'part'
-  partKind?: 'panel' | 'door' | 'drawer'
+  partKind?: 'panel' | 'door' | 'drawer' | 'hardware'
   id: string
   center: Vec3
   size: Vec3
@@ -837,6 +855,18 @@ interface ResizeDragState extends ResizeTarget {
   depth: number
   cabPosition: Vec3
   moved: boolean
+}
+
+/** 部件自身旋转（弧度）：缩放手柄与拖动方向都要跟随部件旋转，旋转过的自由板 / 五金也能沿本地轴拖大小 */
+function resizePartQuat(cabinet: Cabinet, target: ResizeTarget): THREE.Quaternion {
+  let rot: Vec3 = [0, 0, 0]
+  if (target.type === 'part') {
+    if (target.partKind === 'panel') { const p = cabinet.panels.find((x) => x.id === target.id); if (p) rot = p.rotation }
+    else if (target.partKind === 'door') { const d = cabinet.doors.find((x) => x.id === target.id); if (d) rot = d.rotation }
+    // Drawer 没有独立 rotation 字段（滑轨始终按柜体坐标轴拉出）
+    else if (target.partKind === 'hardware') { const h = cabinet.hardware.find((x) => x.id === target.id); if (h) rot = h.rotation }
+  }
+  return new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2], 'XYZ'))
 }
 
 /** 选中板件/门板/抽屉（组件模式）或整个柜体（整体模式）后显示的 6 向缩放手柄，可用手写笔直接拖动调尺寸 */
@@ -902,15 +932,18 @@ function ResizeGizmo({ cabinet }: { cabinet: Cabinet }) {
     if (controlsRef.current) controlsRef.current.enabled = false
     const cam = cameraRef.current
     const rect = gl.domElement.getBoundingClientRect()
+    const partQuat = resizePartQuat(cabinet, target)
+    const cabQuat = new THREE.Quaternion().setFromAxisAngle(Y_AXIS, cabinet.rotationY)
+    const fullQuat = cabQuat.clone().multiply(partQuat)
+    const offMm = new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0)
+      .multiplyScalar(target.size[axis] / 2 * sign).applyQuaternion(partQuat)
     const localHandle = new THREE.Vector3(
-      mmToM(target.center[0] + (axis === 0 ? (target.size[0] / 2) * sign : 0)),
-      mmToM(target.center[1] + (axis === 1 ? (target.size[1] / 2) * sign : 0)),
-      mmToM(target.center[2] + (axis === 2 ? (target.size[2] / 2) * sign : 0)),
+      mmToM(target.center[0] + offMm.x), mmToM(target.center[1] + offMm.y), mmToM(target.center[2] + offMm.z),
     )
-    const world = localHandle.applyAxisAngle(Y_AXIS, cabinet.rotationY).add(new THREE.Vector3(
+    const world = localHandle.applyQuaternion(cabQuat).add(new THREE.Vector3(
       mmToM(cabinet.position[0]), mmToM(cabinet.position[1]), mmToM(cabinet.position[2]),
     ))
-    const axisWorld = new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0).applyAxisAngle(Y_AXIS, cabinet.rotationY)
+    const axisWorld = new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0).applyQuaternion(fullQuat)
     const p0 = world.clone().project(cam)
     const p1 = world.clone().add(axisWorld.clone().multiplyScalar(0.25)).project(cam)
     const sdx = ((p1.x - p0.x) * rect.width) / 2
@@ -947,7 +980,8 @@ function ResizeGizmo({ cabinet }: { cabinet: Cabinet }) {
 
   if (!cabinet.visible || tool !== 'select') return null
   let target: ResizeTarget | null = null
-  if (selectScope === 'whole' && selectedCabinetId === cabinet.id && !cabinet.locked && !cabinet.freeform) {
+  // 整柜选中的来源：整体作用域选中，或刚生成/刚点选柜体且未选具体部件（组件作用域下也能直接拖 6 向手柄改宽/高/深）
+  if (selectedCabinetId === cabinet.id && !cabinet.locked && !cabinet.freeform && (selectScope === 'whole' || !selection)) {
     target = {
       type: 'cabinet', id: cabinet.id,
       center: [cabinet.width / 2, cabinet.height / 2, cabinet.depth / 2],
@@ -963,18 +997,21 @@ function ResizeGizmo({ cabinet }: { cabinet: Cabinet }) {
     } else if (selection.kind === 'drawer') {
       const d = cabinet.drawers.find((x) => x.id === selection.id)
       if (d && d.visible) target = { type: 'part', partKind: 'drawer', id: d.id, center: d.position, size: d.size }
+    } else if (selection.kind === 'hardware') {
+      const h = cabinet.hardware.find((x) => x.id === selection.id)
+      if (h && h.visible) target = { type: 'part', partKind: 'hardware', id: h.id, center: h.position, size: h.size }
     }
   }
   if (!target) return null
 
   const handles: Array<{ key: string; pos: Vec3; axis: 0 | 1 | 2; sign: 1 | -1 }> = []
+  const partQuat = resizePartQuat(cabinet, target)
   for (const axis of [0, 1, 2] as const) {
     for (const sign of [-1, 1] as const) {
-      const pos: Vec3 = [
-        target.center[0] + (axis === 0 ? (target.size[0] / 2) * sign : 0),
-        target.center[1] + (axis === 1 ? (target.size[1] / 2) * sign : 0),
-        target.center[2] + (axis === 2 ? (target.size[2] / 2) * sign : 0),
-      ]
+      // 手柄位置按部件自身旋转偏移，旋转过的板件/五金手柄仍贴在对应表面外侧
+      const off = new THREE.Vector3(axis === 0 ? 1 : 0, axis === 1 ? 1 : 0, axis === 2 ? 1 : 0)
+        .multiplyScalar(target.size[axis] / 2 * sign).applyQuaternion(partQuat)
+      const pos: Vec3 = [target.center[0] + off.x, target.center[1] + off.y, target.center[2] + off.z]
       handles.push({ key: `${axis}${sign > 0 ? '+' : '-'}`, pos, axis, sign })
     }
   }
@@ -1207,6 +1244,12 @@ function CabinetMesh({ cabinet, materials, showDoors, wireframe, selection, star
         if (s.tool === 'add' || s.tool === 'cut') return
         s.selectCabinet(cabinet.id)
         s.selectPart(null)
+      }}
+      onDoubleClick={(e) => {
+        if (clickDelta(e) > 6) return
+        e.stopPropagation()
+        const s = useStore.getState()
+        if (s.tool === 'select') s.openCabinetEditor(cabinet.id)
       }}>
       {cabinet.panels.filter((p) => !drawerPanelIds.has(p.id)).map((p) => (
         <PanelMesh key={p.id} cabinet={cabinet} panel={p} materials={materials} wireframe={wireframe}

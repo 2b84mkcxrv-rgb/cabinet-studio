@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   SKETCH_MIN_CELL, autoModuleOf, buildSketchCabinet, cellKeyOf, createSketchLayout, exampleSketchLayout, findCellAt, lineAt,
-  pruneLines, pruneOverrides, removeLine, sketchCells, sketchStats, sketchView, snapCoord, sortCells, tryStroke,
+  pruneLines, pruneOverrides, removeLine, scaleSketchLayout, sketchCells, sketchStats, sketchView, snapCoord, sortCells, tryStroke,
 } from './sketch'
 import { calculateCabinet } from './calc'
 import type { SketchLine } from '../types'
@@ -339,4 +339,62 @@ describe('自由画柜 · 生成真实柜体', () => {
     expect(cab.doors).toHaveLength(0)
     expect(cab.drawers).toHaveLength(0)
   })
+
+describe('自由画柜 · 整柜缩放 scaleSketchLayout', () => {
+  it('按比例缩放分区线并映射手动功能与柜门选项到新格子', () => {
+    const layout = exampleSketchLayout()
+    const before = sketchView(layout)
+    const first = before[0]
+    layout.overrides = { [first.key]: 'drawer' }
+    layout.cellOpts = { [first.key]: { openDir: 'up', glass: true } }
+    const scaled = scaleSketchLayout(layout, 2400, 2800, 700)
+    expect(scaled.width).toBe(2400)
+    expect(scaled.height).toBe(2800)
+    expect(scaled.depth).toBe(700)
+    expect(scaled.lines).toHaveLength(layout.lines.length)
+    // 横线位置按高度比例、竖线位置按宽度比例缩放
+    expect(scaled.lines.find((l) => l.id === 'ex-1')!.pos).toBe(Math.round(1750 * 2800 / 2400))
+    expect(scaled.lines.find((l) => l.id === 'ex-3')!.pos).toBe(Math.round(900 * 2400 / 1800))
+    const after = sketchView(scaled)
+    expect(after.length).toBe(before.length)
+    const nx = ((first.x0 + first.x1) / 2) / 1800 * 2400
+    const ny = ((first.y0 + first.y1) / 2) / 2400 * 2800
+    const target = after.find((c) => nx >= c.x0 && nx <= c.x1 && ny >= c.y0 && ny <= c.y1)!
+    expect(target).toBeTruthy()
+    expect(scaled.overrides?.[target.key]).toBe('drawer')
+    expect(scaled.cellOpts?.[target.key]).toEqual({ openDir: 'up', glass: true })
+  })
+
+  it('局部线按比例缩放，缩得过小的局部线自动清理', () => {
+    const base = createSketchLayout({
+      width: 1800, height: 2400, depth: 600,
+      lines: [{ id: 'f1', dir: 'h', pos: 1200, a: 300, b: 900, free: true }, { id: 't1', dir: 'v', pos: 700, a: 0, b: 900, free: true }],
+    })
+    const grown = scaleSketchLayout(base, 3600, 2400, 600)
+    const f = grown.lines.find((l) => l.id === 'f1')!
+    expect(f.a).toBe(600)
+    expect(f.b).toBe(1800)
+    expect(f.free).toBe(true)
+    const shrunk = scaleSketchLayout(base, 600, 2400, 600)
+    // f1 缩成 200mm 保留；另一条局部线宽 600→200 仍 ≥40mm
+    const narrow = createSketchLayout({
+      width: 1800, height: 2400, depth: 600,
+      lines: [{ id: 'tiny', dir: 'h', pos: 1200, a: 0, b: 200, free: true }],
+    })
+    const sh2 = scaleSketchLayout(narrow, 300, 2400, 600)
+    expect(sh2.lines.some((l) => l.id === 'tiny')).toBe(false)
+    void shrunk
+  })
+
+  it('缩放后的布局可生成真实板件，宽高深与草图同步', () => {
+    const scaled = scaleSketchLayout(exampleSketchLayout(), 2400, 2700, 650)
+    const cab = buildSketchCabinet(scaled, { id: 'sk-scale' })
+    expect(cab.width).toBe(2400)
+    expect(cab.height).toBe(2700)
+    expect(cab.depth).toBe(650)
+    expect(cab.panels.find((p) => p.kind === 'rightSide')!.position[0]).toBe(2400 - 9)
+    expect(cab.sketch!.width).toBe(2400)
+    expect(cab.panels.length).toBeGreaterThan(10)
+  })
+})
 })

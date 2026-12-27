@@ -15,6 +15,7 @@ import { OutlineEditor } from './OutlineEditor'
 import { SketchStudio } from './SketchStudio'
 import { BoardCutEditor } from './BoardCutEditor'
 import { DrawnStudio } from './DrawnStudio'
+import { CabinetQuickEditor } from './CabinetQuickEditor'
 
 const VIEWS: Array<{ id: ViewMode; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: '3d', name: '3D 视图', icon: Box },
@@ -40,6 +41,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
   const [prodOpen, setProdOpen] = useState(false)
   const boardCut = useStore((s) => s.boardCut)
   const drawnOpen = useStore((s) => s.drawnOpen)
+  const cabinetQuick = useStore((s) => s.cabinetQuick)
   const outlineOpen = useStore((s) => s.outlineOpen)
   const setOutlineOpen = useStore((s) => s.setOutlineOpen)
   const sketchOpen = useStore((s) => s.sketchOpen)
@@ -133,6 +135,7 @@ export function Editor({ onHome }: { onHome: () => void }) {
       {sketchOpen && <SketchStudio onClose={() => useStore.getState().closeSketch()} />}
       {boardCut && <BoardCutEditor />}
       {drawnOpen && <DrawnStudio />}
+      {cabinetQuick && <CabinetQuickEditor />}
       {toast && <div className="toast">{toast}</div>}
     </div>
   )

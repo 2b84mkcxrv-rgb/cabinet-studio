@@ -423,6 +423,26 @@ export function emptyDrawn(mode: DrawnMode): DrawnStructure {
     : { mode: 'cat', width: 1200, height: 2200, depth: 700, units: [], postSize: 80, platformSize: 420 }
 }
 
+/** 整柜拖动缩放：按比例缩放全部笔触部件坐标（保持柱子直径 / 板深等截面参数不变） */
+export function scaleDrawn(d: DrawnStructure, width: number, height: number, depth: number): DrawnStructure {
+  const W = Math.max(300, Math.round(width))
+  const H = Math.max(300, Math.round(height))
+  const D = Math.max(150, Math.round(depth))
+  const rx = W / Math.max(1, d.width)
+  const ry = H / Math.max(1, d.height)
+  return {
+    ...d,
+    width: W,
+    height: H,
+    depth: D,
+    units: d.units.map((u) => ({
+      ...u,
+      x1: Math.round(u.x1 * rx), x2: Math.round(u.x2 * rx),
+      y1: Math.round(u.y1 * ry), y2: Math.round(u.y2 * ry),
+    })),
+  }
+}
+
 export function cloneDrawn(d: DrawnStructure): DrawnStructure {
   return { ...d, units: d.units.map((u) => ({ ...u })) }
 }

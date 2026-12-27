@@ -232,6 +232,9 @@ try {
   await page.mouse.move((cs.x + ce.x) / 2, (cs.y + ce.y) / 2, { steps: 4 })
   await page.waitForTimeout(150)
   assert(await page.locator('.cut-preview').count() === 1, '切割拖动时未显示自动吸附直线预览')
+  const cutLiveTxt = (await page.locator('.cut-preview').textContent()) ?? ''
+  const cutLiveLen = Number(await page.locator('.cut-preview [data-cut-live-len]').first().getAttribute('data-cut-live-len'))
+  assert(/长 \d+ mm/.test(cutLiveTxt) && cutLiveLen > 100, `2D 切割划线预览未显示相对柜体的实际长度：${cutLiveTxt}`)
   await page.mouse.move(ce.x, ce.y, { steps: 4 })
   await page.mouse.up()
   await page.waitForTimeout(400)

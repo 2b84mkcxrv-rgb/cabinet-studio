@@ -246,7 +246,10 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       if (d.moved) {
         setPast((p) => [...p.slice(-39), cloneSketchLayout(d.startDoc)])
         setFuture([])
-        flash('已拖动分隔线调节分区大小（可撤销；再次点击分隔线附近可直接拖动）')
+        const movedLine = doc.lines.find((l) => l.id === d.lineId)
+        flash(movedLine
+          ? `已拖动分隔线调节分区大小：长 ${Math.round(movedLine.b - movedLine.a)} mm（可撤销；再次点击分隔线附近可直接拖动）`
+          : '已拖动分隔线调节分区大小（可撤销；再次点击分隔线附近可直接拖动）')
       }
       return
     }
@@ -393,8 +396,8 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       : tool === 'pan'
         ? '平移：按住画布拖动；滚轮可缩放；点「适应画布」回到全景'
         : spanMode === 'stroke'
-          ? '笔触长度模式：按住拖多长就生成多长（自动吸附到边缘/网格）；笔尖按在已有的白线上拖动可直接调节分区大小'
-          : '在格子里按住拖一小段（横或竖），松手自动撑满整个格子并对齐隔壁；按在白线上拖动可调节大小；单击格子可指定功能'
+          ? '笔触长度模式：按住拖多长就生成多长（自动吸附到边缘/网格），实时显示线长与上下/左右距离；笔尖按在已有的白线上拖动可直接调节分区大小'
+          : '在格子里按住拖一小段（横或竖），松手自动撑满整个格子并对齐隔壁，实时显示线长与上下/左右距离；按在白线上拖动可调节大小；单击格子可指定功能'
 
   const stageName = editingExisting ? `正在编辑草图 · ${W}×${H}×${D}` : `新画柜 · ${W}×${H}×${D}`
 
@@ -518,18 +521,40 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
                 const b = l.dir === 'h'
                   ? { x: sx(l.a), y: sy(l.pos, H) - wall / 2, w: l.b - l.a, h: wall }
                   : { x: sx(l.pos) - wall / 2, y: sy(l.b, H), w: wall, h: l.b - l.a }
+                // 线长按柜体实际毫米坐标显示（来自吸附后的生成线，不是屏幕笔迹像素长度）
+                const spanLen = Math.max(0, Math.round(l.b - l.a))
                 const label = l.dir === 'h'
-                  ? `上 ${Math.round(preview.parts[0])} · 下 ${Math.round(preview.parts[1])}`
-                  : `左 ${Math.round(preview.parts[0])} · 右 ${Math.round(preview.parts[1])}`
-                const chipW = Array.from(label).length * 20 + 40
+                  ? `长 ${spanLen} · 上 ${Math.round(preview.parts[0])} · 下 ${Math.round(preview.parts[1])}`
+                  : `长 ${spanLen} · 左 ${Math.round(preview.parts[0])} · 右 ${Math.round(preview.parts[1])}`
+                const chipW = Array.from(label).reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? 32 : 17), 0) + 44
                 const ccx = l.dir === 'h' ? sx((l.a + l.b) / 2) : sx(l.pos) + 34
                 const ccy = l.dir === 'h' ? sy(l.pos, H) - 34 : sy((l.a + l.b) / 2, H)
                 const maxX = sx(W) - chipW, minX = sx(0)
                 const chipX = clampN(ccx - chipW / 2, minX, Math.max(minX, maxX))
                 return (
-                  <g data-sketch-preview pointerEvents="none">
+                  <g data-sketch-preview data-preview-len={spanLen} pointerEvents="none">
                     <rect x={b.x} y={b.y} width={Math.max(2, b.w)} height={Math.max(2, b.h)} fill="#ffffff" opacity={0.85} />
                     <rect x={b.x} y={b.y} width={Math.max(2, b.w)} height={Math.max(2, b.h)} fill="none" stroke="#ff9a1f" strokeWidth={4.5} strokeDasharray="16 10" />
+                    <g transform={`translate(${chipX} ${ccy - 62})`}>
+                      <rect width={chipW} height={50} rx={12} fill="#1b1611" opacity={0.93} />
+                      <text x={chipW / 2} y={34} textAnchor="middle" fontSize={31} fill="#ffd791" fontWeight={600} style={{ fontFamily: 'inherit' }}>{label}</text>
+                    </g>
+                  </g>
+                )
+              })()}
+              {stage === 'sketch' && dragRef.current?.mode === 'line' && dragRef.current.moved && (() => {
+                const line = doc.lines.find((l) => l.id === (dragRef.current as LineDrag).lineId)
+                if (!line) return null
+                const spanLen = Math.max(0, Math.round(line.b - line.a))
+                const label = line.dir === 'h'
+                  ? `长 ${spanLen} · 上 ${Math.round(H - line.pos)} · 下 ${Math.round(line.pos)}`
+                  : `长 ${spanLen} · 左 ${Math.round(line.pos)} · 右 ${Math.round(W - line.pos)}`
+                const chipW = Array.from(label).reduce((w, ch) => w + (ch.charCodeAt(0) > 255 ? 32 : 17), 0) + 44
+                const ccx = line.dir === 'h' ? sx((line.a + line.b) / 2) : sx(line.pos) + 34
+                const ccy = line.dir === 'h' ? sy(line.pos, H) - 34 : sy((line.a + line.b) / 2, H)
+                const chipX = clampN(ccx - chipW / 2, sx(0), Math.max(sx(0), sx(W) - chipW))
+                return (
+                  <g data-sketch-line-live data-line-live-len={spanLen} data-line-live-pos={Math.round(line.pos)} pointerEvents="none">
                     <g transform={`translate(${chipX} ${ccy - 62})`}>
                       <rect width={chipW} height={50} rx={12} fill="#1b1611" opacity={0.93} />
                       <text x={chipW / 2} y={34} textAnchor="middle" fontSize={31} fill="#ffd791" fontWeight={600} style={{ fontFamily: 'inherit' }}>{label}</text>

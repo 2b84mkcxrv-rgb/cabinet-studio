@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { Check, CircleDot, PencilLine, RotateCcw, Scissors, X } from 'lucide-react'
-import type { Vec2 } from '../types'
+import type { Vec2, Vec3 } from '../types'
 import { applyBoardCut, planBoardCut, type BoardCutPlan } from '../engine/boardcut'
 import { recognizeStroke } from '../engine/strokeRec'
 import { uid } from '../data/factory'
@@ -23,6 +23,7 @@ export function BoardCutEditor() {
   const project = useStore((s) => s.project)
   const closeBoardCut = useStore((s) => s.closeBoardCut)
   const updateCabinet = useStore((s) => s.updateCabinet)
+  const updatePanel = useStore((s) => s.updatePanel)
   const showToast = useStore((s) => s.showToast)
   const cabinet = project?.cabinets.find((c) => c.id === target?.cabinetId) ?? null
   const panel = cabinet?.panels.find((p) => p.id === target?.panelId) ?? null
@@ -107,6 +108,16 @@ export function BoardCutEditor() {
 
   const recKindLabel = plan?.recKind === 'line' ? '标准直线' : plan?.recKind === 'arc' ? '标准圆弧' : plan?.recKind === 'circle' ? '整圆' : '未识别'
   const liveRec = live.length > 6 ? recognizeStroke(live) : null
+  // 实时笔迹长度与上下距离（板件真实 mm，相对板件外形尺寸）
+  const liveInfo = live.length > 1 ? (() => {
+    const a = live[0], b = live[live.length - 1]
+    const ys = live.map((p) => p[1])
+    return {
+      len: Math.hypot(b[0] - a[0], b[1] - a[1]),
+      top: Math.max(0, dims.uvH / 2 - Math.max(...ys)),
+      bottom: Math.max(0, Math.min(...ys) + dims.uvH / 2),
+    }
+  })() : null
 
   return (
     <div className="bc-overlay" data-board-cut-editor>
@@ -168,14 +179,38 @@ export function BoardCutEditor() {
               {!live.length && raw.length > 1 && (
                 <polyline points={raw.map((p) => toScreen(p[0], p[1]).join(',')).join(' ')} className="bc-raw" />
               )}
-              {liveRec && (
-                <text x={16} y={24} className="bc-live-label">
-                  实时识别：{liveRec.kind === 'line' ? '直线' : liveRec.kind === 'arc' ? '圆弧' : '整圆'}
+              {liveRec && liveInfo && (
+                <text x={16} y={24} className="bc-live-label" data-bc-live-label>
+                  实时识别：{liveRec.kind === 'line' ? '标准直线' : liveRec.kind === 'arc' ? '标准圆弧' : `整圆（半径 ${Math.round(liveRec.r)}）`} · 长 {Math.round(liveInfo.len)} mm · 上 {Math.round(liveInfo.top)} · 下 {Math.round(liveInfo.bottom)}
                 </text>
               )}
             </svg>
           </div>
           <div className="bc-right">
+            <div className="bc-section-title">板件尺寸（mm）</div>
+            <div className="bc-sizes">
+              {([0, 1, 2] as const).map((axis) => (
+                <label key={axis} className="bc-field">
+                  <span>{['宽 X', '高 Y', '深 Z'][axis]}</span>
+                  <input
+                    type="number"
+                    data-bc-size={axis}
+                    min={3}
+                    step={1}
+                    disabled={panel.locked}
+                    value={Math.round(panel.size[axis] * 10) / 10}
+                    onChange={(e) => {
+                      const v = Number(e.target.value)
+                      if (!Number.isFinite(v) || v < 3) return
+                      const size = panel.size.map((v0, i) => (i === axis ? Math.max(3, Math.round(v)) : v0)) as Vec3
+                      const thinAxis = panel.size.indexOf(Math.min(...panel.size))
+                      updatePanel(cabinet.id, panel.id, axis === thinAxis ? { size, thickness: size[axis] } : { size })
+                    }}
+                  />
+                </label>
+              ))}
+            </div>
+            <div className="bc-tip" style={{ marginBottom: 8 }}>宽 X / 高 Y / 深 Z 为板件局部尺寸；也可关闭后在 3D 拖 6 向圆点或在 2D 拖蓝色手柄改大小。</div>
             <div className="bc-section-title">识别结果</div>
             <div className={`bc-result ${plan ? (plan.ok ? 'ok' : 'bad') : ''}`} data-bc-result data-bc-rec={plan?.recKind ?? ''}>
               {plan ? (

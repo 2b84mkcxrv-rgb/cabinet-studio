@@ -194,6 +194,18 @@ export function DrawnStudio() {
   })
 
   const preview = live.length >= 6 ? classifyDrawnStroke(mode, brush, live, W, H) : null
+  // 实时笔迹标签：已画多长 + 距画布顶部/底部（全部按画布 mm 比例换算，相对柜体/架子实际尺寸）
+  const liveChip = live.length > 1 ? (() => {
+    const a = live[0], b = live[live.length - 1]
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1])
+    const ys = live.map((p) => clampN(p[1], 0, H))
+    const top = Math.max(0, H - Math.max(...ys))
+    const bottom = Math.max(0, Math.min(...ys))
+    const text = `长 ${Math.round(len)} · 上 ${Math.round(top)} · 下 ${Math.round(bottom)}`
+    const w = Array.from(text).reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 12.4 : 7.2), 0) + 16
+    const lx = SX(clampN(b[0], 0, W)), ly = SY(clampN(b[1], 0, H))
+    return { text, w, x: clampN(lx - w / 2, 4, VW - w - 4), y: clampN(ly - 34, 4, VH - 26) }
+  })() : null
   const brushes = mode === 'metal' ? METAL_BRUSHES : CAT_BRUSHES
   const brushMeta = brushes.find((b) => b.id === brush) ?? brushes[0]
   const ps = postSize
@@ -422,6 +434,12 @@ export function DrawnStudio() {
                   className="ds-live"
                   data-drawn-live
                 />
+              )}
+              {liveChip && (
+                <g data-drawn-live-len pointerEvents="none">
+                  <rect x={liveChip.x} y={liveChip.y} width={liveChip.w} height={22} rx={6} fill="#1b1611" opacity={0.92} />
+                  <text x={liveChip.x + liveChip.w / 2} y={liveChip.y + 15} textAnchor="middle" fontSize={12} fill="#ffd791" fontWeight={600} style={{ fontFamily: 'inherit' }}>{liveChip.text}</text>
+                </g>
               )}
             </svg>
             <div className={`ds-msg ${message ? (message.ok ? 'ok' : 'bad') : ''}`} data-drawn-message>

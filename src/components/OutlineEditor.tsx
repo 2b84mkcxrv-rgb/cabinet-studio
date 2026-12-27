@@ -659,13 +659,31 @@ export function OutlineEditor({ onClose }: { onClose: () => void }) {
                 )
               })}
               {/* 笔触实时轨迹 */}
-              {strokePts.length >= 2 && (
-                <g data-stroke-live pointerEvents="none">
-                  <polyline points={strokePts.map(([x, z]) => `${view.sx(x)},${view.sy(z)}`).join(' ')} fill="none" stroke="#f59e0b" strokeWidth={stroke * 2.2} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${view.unit * 0.8} ${view.unit * 0.5}`} opacity={0.95} />
-                  <circle cx={view.sx(strokePts[0][0])} cy={view.sy(strokePts[0][1])} r={r * 0.6} fill="#f59e0b" />
-                  <circle cx={view.sx(strokePts[strokePts.length - 1][0])} cy={view.sy(strokePts[strokePts.length - 1][1])} r={r * 0.6} fill="#fbbf24" />
-                </g>
-              )}
+              {strokePts.length >= 2 && (() => {
+                const sp0 = strokePts[0], sp1 = strokePts[strokePts.length - 1]
+                const lenMm = Math.hypot(sp1[0] - sp0[0], sp1[1] - sp0[1])
+                const ys = strokePts.map((p) => p[1])
+                const top = Math.max(0, baseV - Math.max(...ys))
+                const bottom = Math.max(0, Math.min(...ys))
+                const txt = `长 ${Math.round(lenMm)} mm · 上 ${Math.round(top)} · 下 ${Math.round(bottom)}`
+                const cw = Array.from(txt).reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? fontSize * 0.98 : fontSize * 0.56), 0) + fontSize * 1.2
+                const chh = fontSize * 1.9
+                const midX = (view.sx(sp0[0]) + view.sx(sp1[0])) / 2
+                const midY = (view.sy(sp0[1]) + view.sy(sp1[1])) / 2 - chh * 1.35
+                const cx = Math.max(4, Math.min(view.vw - cw - 4, midX - cw / 2))
+                const cy = Math.max(4, Math.min(view.vh - chh - 4, midY))
+                return (
+                  <g data-stroke-live pointerEvents="none">
+                    <polyline points={strokePts.map(([x, z]) => `${view.sx(x)},${view.sy(z)}`).join(' ')} fill="none" stroke="#f59e0b" strokeWidth={stroke * 2.2} strokeLinecap="round" strokeLinejoin="round" strokeDasharray={`${view.unit * 0.8} ${view.unit * 0.5}`} opacity={0.95} />
+                    <circle cx={view.sx(strokePts[0][0])} cy={view.sy(strokePts[0][1])} r={r * 0.6} fill="#f59e0b" />
+                    <circle cx={view.sx(strokePts[strokePts.length - 1][0])} cy={view.sy(strokePts[strokePts.length - 1][1])} r={r * 0.6} fill="#fbbf24" />
+                    <g data-outline-live-len>
+                      <rect x={cx} y={cy} width={cw} height={chh} rx={chh * 0.24} fill="#1b1611" opacity={0.92} />
+                      <text x={cx + cw / 2} y={cy + chh * 0.69} textAnchor="middle" fontSize={fontSize * 0.95} fill="#ffd791" fontWeight={600} style={{ fontFamily: 'inherit' }}>{txt}</text>
+                    </g>
+                  </g>
+                )
+              })()}
               {/* 尺寸标注 */}
               {metrics && closed && (
                 <g pointerEvents="none">

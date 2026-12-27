@@ -1256,3 +1256,32 @@ a { color: inherit; }
   .ds-head-meta{display:none}
   .ds-foot-tip{display:none}
 }
+
+/* ===== 板件编辑：尺寸输入 ===== */
+.bc-sizes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.bc-field{display:flex;align-items:center;gap:4px;font-size:11.5px;color:#475569;border:1px solid var(--border,#e2e8f0);border-radius:8px;padding:4px 7px;background:#fff;min-width:0}
+.bc-field span{white-space:nowrap}
+.bc-field input{flex:1;min-width:0;width:100%;border:0;outline:0;font-size:12px;font-weight:600;color:#0f172a;background:transparent;padding:1px 0}
+
+/* ===== 普通柜体快速编辑弹窗 ===== */
+.cq-overlay{position:fixed;inset:0;z-index:62;background:rgba(15,23,42,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.cq-card{width:min(640px,100%);max-height:94vh;overflow:auto;background:var(--panel,#fff);border-radius:14px;box-shadow:0 24px 64px rgba(0,0,0,.28);display:flex;flex-direction:column}
+.cq-head{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border,#e5e7eb);flex-wrap:wrap}
+.cq-head strong{display:flex;align-items:center;gap:6px;font-size:14px}
+.cq-dim{flex:1;font-size:12px;color:var(--muted,#6b7280);min-width:0}
+.cq-body{padding:12px 16px 14px}
+.cq-section-title{display:flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:var(--muted,#64748b);margin:10px 0 7px}
+.cq-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cq-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:8px}
+.cq-field{display:flex;flex-direction:column;gap:3px;font-size:12px;color:#475569;border:1px solid var(--border,#e2e8f0);border-radius:9px;padding:6px 9px;background:#fff;min-width:0;margin-bottom:8px}
+.cq-field span{font-size:11.5px;color:#64748b;font-weight:600}
+.cq-field input,.cq-field select{width:100%;border:0;outline:0;font-size:13px;font-weight:700;color:#0f172a;background:transparent;padding:2px 0;min-width:0}
+.cq-field input[type=number]{font-variant-numeric:tabular-nums}
+.cq-field em{font-style:normal;font-size:10.5px;color:#94a3b8}
+.cq-note{font-size:11.5px;line-height:1.65;color:var(--muted,#6b7280);margin-top:8px;padding:8px 10px;border-radius:8px;background:#f8fafc}
+.cq-foot{display:flex;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border,#e5e7eb);flex-wrap:wrap}
+.cq-foot-tip{flex:1}
+@media(max-width:620px){
+  .cq-grid3{grid-template-columns:1fr 1fr}
+  .cq-dim{display:none}
+}
