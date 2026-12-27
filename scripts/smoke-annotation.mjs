@@ -156,7 +156,7 @@ try {
     return s.project.cabinets[0].annotations.find((a) => a.id === s.selection?.id)?.text ?? ''
   })
   assert(sel2d.includes('叠放区'), `点击 2D 标注未选中：${sel2d}`)
-  for (const viewName of ['侧视图', '俯视图', '结构图', '轮廓图']) {
+  for (const viewName of ['左侧视图', '右侧视图', '俯视图', '结构图', '轮廓图']) {
     await page.getByRole('button', { name: viewName }).click()
     await page.waitForTimeout(300)
     const n = await page.locator('#view2d-svg .annotation').count()

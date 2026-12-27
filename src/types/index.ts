@@ -457,8 +457,8 @@ export interface SketchLayout {
   height: number
   depth: number
   lines: SketchLine[]
-  /** 按分区几何 key 记录用户手动指定的功能（覆盖自动识别） */
-  overrides?: Record<string, SketchModule>
+  /** 按分区几何 key 记录用户手动指定的功能（覆盖自动识别）；除内置 SketchModule 外也允许自定义标识文字 */
+  overrides?: Record<string, string>
   /** 按分区几何 key 记录柜门开启方式 / 玻璃门 */
   cellOpts?: Record<string, SketchCellOpts>
   boardThickness?: number
@@ -773,7 +773,7 @@ export interface ProductionSettings {
   ruleConfidence?: 'reference' | 'production'
 }
 
-export type ViewMode = '3d' | 'front' | 'side' | 'top' | 'structure' | 'outline'
+export type ViewMode = '3d' | 'front' | 'side' | 'side-right' | 'top' | 'structure' | 'outline'
 /** select=点选/拖动手柄缩放，move=移动，rotate=旋转，openclose=点门板/抽屉开关，add=点内部加层板/隔板，cut=划直线切割板件 */
 export type ToolMode = 'select' | 'move' | 'rotate' | 'openclose' | 'add' | 'cut'
 /** 点击选择目标：part=选中单个板件/门板/抽屉/五金，whole=选中整个柜体 */

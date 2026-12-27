@@ -313,11 +313,13 @@ interface PartProps {
  */
 function handlePartDoubleClick(cabinetId: string, part: { kind: 'panel' | 'door' | 'drawer' | 'hardware'; id?: string }) {
   const s = useStore.getState()
-  if (s.tool === 'add' || s.tool === 'cut' || s.tool === 'openclose') return
+  if (s.tool === 'add' || s.tool === 'cut') return
   if (!part.id) return
+  // 门板 / 抽屉：任何工具（含开合工具）双击都切换开合；开合工具下板件不进入编辑
+  if (part.kind === 'door') { s.toggleDoor(cabinetId, part.id); return }
+  if (part.kind === 'drawer') { s.toggleDrawer(cabinetId, part.id); return }
+  if (s.tool === 'openclose') return
   if (part.kind === 'panel') s.openBoardCut(cabinetId, part.id)
-  else if (part.kind === 'door') s.toggleDoor(cabinetId, part.id)
-  else if (part.kind === 'drawer') s.toggleDrawer(cabinetId, part.id)
   else if (part.kind === 'hardware') { s.selectCabinet(cabinetId); s.selectPart({ kind: 'hardware', id: part.id }) }
 }
 
@@ -1382,6 +1384,7 @@ export function View3D() {
   const selectScope = useStore((s) => s.selectScope)
   const addKind = useStore((s) => s.addKind)
   const selection = useStore((s) => s.selection)
+  const penPlace = useStore((s) => s.penPlace)
   const wrapRef = useRef<HTMLDivElement>(null)
   const cameraRef = useRef<THREE.Camera | null>(null)
   const cutDragRef = useRef<CutDrag3D | null>(null)
@@ -1408,12 +1411,7 @@ export function View3D() {
     ]
   }
 
-  const onlyPanelNow = (): string | undefined => {
-    const s = useStore.getState()
-    return s.selectScope === 'part' && s.selection?.kind === 'panel' ? s.selection.id : undefined
-  }
-
-  // ---- 3D 划线切割（世界坐标：可切自由板件与所有柜体） ----
+  // ---- 3D 划线切割（世界坐标：线穿过的板件全部切开，切后各自独立可分别选中） ----
   const onCutDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const s = useStore.getState()
     const project = s.project
@@ -1474,7 +1472,7 @@ export function View3D() {
     const step = project.settings.snap ?? 0
     const cut = buildCut3D(d.start, cur, d.planeKind, step)
     const jobs = buildWorldCutJobs(project.cabinets, cut.spec)
-    const count = countCutPieces(project.cabinets, jobs, onlyPanelNow())
+    const count = countCutPieces(project.cabinets, jobs)
     const a = worldToOverlay(cut.p1)
     const b = worldToOverlay(cut.p2)
     if (a && b) setCutPreview({ x1: a[0], y1: a[1], x2: b[0], y2: b[1], orientation: cut.orientation, count })
@@ -1488,10 +1486,10 @@ export function View3D() {
     if (!d) return
     const s = useStore.getState()
     if (!d.moved) {
-      // 轻点：取消选中板件，让下一次划线切割线穿过的全部板件
-      if (s.selection?.kind === 'panel') {
+      // 轻点：取消选中板件，避免误以为只切选中（划线切割始终作用于线穿过的全部板件）
+      if (s.selection) {
         s.selectPart(null)
-        s.showToast('已取消选中，划线切割将作用于线穿过的全部板件')
+        s.showToast('划线切割会把线穿过的板件全部切开，切后两块可分别选中')
         setTimeout(() => s.showToast(null), 2400)
       }
       return
@@ -1502,7 +1500,33 @@ export function View3D() {
     const step = project.settings.snap ?? 0
     const cut = buildCut3D(d.start, cur, d.planeKind, step)
     if (cut.spec.span && cut.spec.span[1] - cut.spec.span[0] < 10) return
-    s.cutAtWorld(cut.spec, onlyPanelNow())
+    s.cutAtWorld(cut.spec)
+  }
+
+  // ---- 3D 笔触放置：选中刚添加的门板 / 抽屉 / 洞洞板后，点柜体表面按落点分块适配放置 ----
+  const onPenDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const s = useStore.getState()
+    const project = s.project
+    if (!project || !s.penPlace || !cameraRef.current) return
+    e.preventDefault()
+    e.stopPropagation()
+    const ray = rayFromEvent(e.clientX, e.clientY)
+    if (!ray) return
+    const hit = pickPanelAlongRay(project.cabinets, ray)
+    let cab = hit?.cabinet
+    let point: THREE.Vector3 | undefined = hit?.point
+    if (!cab) {
+      const ground = rayGround(ray)
+      const c2 = ground ? cabinetAtWorld(project.cabinets, ground) : null
+      if (c2 && ground) { cab = c2; point = ground }
+    }
+    if (!cab || !point) {
+      s.showToast('笔触放置：请点击柜体表面上的位置')
+      setTimeout(() => s.showToast(null), 2000)
+      return
+    }
+    const local = worldToCabinetLocal(cab, point)
+    s.placePenAt(cab.id, local[0], local[1])
   }
 
   // ---- 3D 加板：点任意位置（板件表面 / 地面）放置；点普通柜体内部则自动加到柜内 ----
@@ -1537,15 +1561,15 @@ export function View3D() {
     s.addFreeBoard(s.addKind, [world.x * 1000, world.y * 1000, world.z * 1000], { keepTool: true })
   }
 
-  const selectedPanelName = selectScope === 'part' && selection?.kind === 'panel'
+  const kindLabel = addKind === 'board' ? '背景板（大立板）' : addKind === 'wall' ? '模拟墙（大墙面）' : addKind === 'divider' ? '自由竖板' : '自由层板'
+  const selPanel = selectScope === 'part' && selection?.kind === 'panel'
     ? useStore.getState().project?.cabinets.flatMap((c) => c.panels).find((p) => p.id === selection.id)?.name
     : undefined
-  const kindLabel = addKind === 'board' ? '背景板（大立板）' : addKind === 'wall' ? '模拟墙（大墙面）' : addKind === 'divider' ? '自由竖板' : '自由层板'
 
-  const helpText = tool === 'cut'
-    ? (selectedPanelName
-        ? `切割：只切选中的「${selectedPanelName}」；轻点空白取消选中后可切线穿过的全部板件`
-        : '切割：按住划直线（自动吸附水平 / 竖直，按当前视角选择切面），松开把线穿过的板件一分为二')
+  const helpText = penPlace
+    ? `笔触放置：点击柜体上的位置，${penPlace.kind === 'door' ? '门板' : penPlace.kind === 'drawer' ? '抽屉' : '洞洞板'}按落点分块自动适配（Esc 结束）`
+    : tool === 'cut'
+    ? '切割：按住划直线（自动吸附水平 / 竖直，按当前视角选择切面），松开把线穿过的板件一分为二，切后两块可分别选中'
     : tool === 'add'
       ? `加板：点任意位置放${kindLabel}；点柜体内部自动加到柜内`
       : tool === 'openclose'
@@ -1584,8 +1608,8 @@ export function View3D() {
           )}
           {!cutPreview && (
             <div className="cut-overlay-hint">
-              {selectedPanelName
-                ? '仅切选中的板件 · 轻点空白取消选中后可切线穿过的全部板件'
+              {selPanel
+                ? `划线切割会把线穿过的板件全部切开（包括「${selPanel}」），切后两块各自独立可分别选中`
                 : '在柜体或板件上按住划一条直线：自动吸附水平 / 竖直，松开即一分为二'}
             </div>
           )}
@@ -1595,6 +1619,13 @@ export function View3D() {
         <div className="add-overlay" onPointerDown={onAddDown} role="presentation">
           <div className="add-overlay-hint">
             点任意位置放置{kindLabel} · 点柜体内部自动嵌入柜内{addKind === 'board' || addKind === 'wall' ? '' : '（层板 / 竖隔板）'}
+          </div>
+        </div>
+      )}
+      {penPlace && tool !== 'cut' && (
+        <div className="pen-overlay" data-pen-overlay onPointerDown={onPenDown} role="presentation">
+          <div className="pen-overlay-hint">
+            笔触放置：点击柜体上的位置，{penPlace.kind === 'door' ? '门板' : penPlace.kind === 'drawer' ? '抽屉' : '洞洞板'}按落点分块自动适配 · Esc 结束
           </div>
         </div>
       )}

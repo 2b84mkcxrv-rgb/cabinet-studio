@@ -202,6 +202,27 @@ export function pickTargetBlock(blocks: CabinetBlock[], purpose: BlockPurpose, p
   return [...pool].sort((a, b) => area(b) - area(a) || a.y0 - b.y0 || a.x0 - b.x0)[0]
 }
 
+/** 找出点 (x,y) 所在的分块；没有落在任何分块内时取最近的分块（用于「笔触放置」按点击位置适配组件） */
+export function blockAtPoint(blocks: CabinetBlock[], x: number, y: number, maxDist = 260): CabinetBlock | null {
+  if (!blocks.length) return null
+  let inside: CabinetBlock | null = null
+  for (const b of blocks) {
+    if (x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) {
+      if (inside === null || b.w * b.h < inside.w * inside.h) inside = b
+    }
+  }
+  if (inside) return inside
+  let best: CabinetBlock | null = null
+  let bestD = Infinity
+  for (const b of blocks) {
+    const dx = Math.max(b.x0 - x, 0, x - b.x1)
+    const dy = Math.max(b.y0 - y, 0, y - b.y1)
+    const d = Math.hypot(dx, dy)
+    if (d < bestD) { bestD = d; best = b }
+  }
+  return bestD <= maxDist ? best : null
+}
+
 const DOOR_LABELS: Record<string, string> = {
   left: '左开平开门',
   right: '右开平开门',
@@ -296,6 +317,34 @@ export function makeAddedDrawer(cabinet: Cabinet, block: CabinetBlock, id: strin
     },
   ]
   return { drawer, panels }
+}
+
+/** 按抽屉自身尺寸 / 位置同步抽盒四块板（2D 拖动或改抽屉大小后，3D 抽盒保持同步） */
+export function syncDrawerPanels(cabinet: Cabinet, drawer: Drawer): Panel[] {
+  const T = cabinet.boardThickness || 18
+  const gap = cabinet.doorGap ?? 3
+  const [frontW, frontH, depth] = drawer.size
+  const [cx, y, z] = drawer.position
+  const sideH = Math.max(40, frontH - gap)
+  const innerW = Math.max(40, frontW - T * 2)
+  return cabinet.panels.map((p) => {
+    if (p.groupId !== drawer.id) return p
+    if (p.kind === 'drawerFront') {
+      return { ...p, size: [frontW, frontH, p.size[2]] as Vec3, position: [cx, y, p.position[2]] as Vec3 }
+    }
+    if (p.kind === 'drawerSide') {
+      const isLeft = p.name.includes('左') || p.position[0] <= cx
+      return {
+        ...p,
+        size: [T, sideH, depth] as Vec3,
+        position: [isLeft ? cx - frontW / 2 + T / 2 : cx + frontW / 2 - T / 2, y, z] as Vec3,
+      }
+    }
+    if (p.kind === 'drawerBottom') {
+      return { ...p, size: [innerW, T, depth] as Vec3, position: [cx, y - frontH / 2 + gap + T / 2, z] as Vec3 }
+    }
+    return p
+  })
 }
 
 export interface PegboardInfo {

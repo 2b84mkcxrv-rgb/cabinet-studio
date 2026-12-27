@@ -7,11 +7,11 @@ import { createDefaultProductionSettings, normalizeProductionSettings } from '..
 import { calculateCabinet } from '../engine/calc'
 import { buildSketchCabinet, scaleSketchLayout, sketchView } from '../engine/sketch'
 import { scaleDrawn } from '../engine/drawn'
-import { cabinetBlocks, coveringParts, makeAddedDoor, makeAddedDrawer, makePegboard, pickTargetBlock } from '../engine/components'
+import { blockAtPoint, cabinetBlocks, coveringParts, makeAddedDoor, makeAddedDrawer, makePegboard, pickTargetBlock, syncDrawerPanels } from '../engine/components'
 import type { AddDoorOptions } from '../engine/components'
 import { applyCutJobs, buildWorldCutJobs } from '../engine/cut'
 import type { CutJob, CutSpec } from '../engine/cut'
-import { createFreeBoard, createManualBoard } from '../engine/edit'
+import { createCompartmentBoards, createFreeBoard, createManualBoard } from '../engine/edit'
 import { defaultAnnotationPlacement, findTargetCenter, normalizeAnnotations } from '../engine/annotations'
 import { createCabinet, createFreeform, createHardware, createProject, uid } from '../data/factory'
 import { CATALOG, type CatalogItem } from '../data/catalog'
@@ -36,6 +36,15 @@ function productMotionMax(prod: HardwareProduct, d: Drawer): number {
 
 type PartKind = 'panel' | 'door' | 'drawer' | 'hardware' | 'annotation'
 interface Selection { kind: PartKind; id: string }
+/** 笔触放置模式：组件库添加（或选中）的门 / 抽屉 / 洞洞板跟随笔尖，点哪里就按该处分块大小自动适配放到那里 */
+interface PenPlaceState {
+  kind: 'door' | 'drawer' | 'pegboard'
+  cabinetId: string
+  id: string
+  openDir?: AddDoorOptions['openDir']
+  glass?: boolean
+  nameIndex?: number
+}
 
 interface StudioState {
   project: Project | null
@@ -91,6 +100,12 @@ interface StudioState {
   addKind: AddBoardKind
   /** 最近一次五金适配检查结果（不满足条件时用于弹窗说明原因） */
   fitResult: FitResult | null
+  /** 笔触放置中的组件（为空表示未开启）；点视图位置即按该处分块适配放置，Esc / 切工具 / 切视图结束 */
+  penPlace: PenPlaceState | null
+  /** 按笔触点放置组件：传入柜体局部坐标，自动找落点分块并适配尺寸 */
+  placePenAt: (cabinetId: string, x: number, y: number) => boolean
+  /** 结束笔触放置模式 */
+  cancelPenPlace: () => void
 
   init: () => Promise<void>
   newProject: (name?: string) => void
@@ -124,6 +139,8 @@ interface StudioState {
   addFreeBoard: (kind: AddBoardKind, point?: Vec3, options?: { keepTool?: boolean }) => string
   /** 在柜体内部点按位置加一块层板或竖隔板 */
   addBoardAt: (cabinetId: string, kind: AddBoardKind, point: { x?: number; y?: number }) => Panel | null
+  /** 正视图画线分柜：在 y / x 处生成整段层板或竖隔板，把经过的分块分开；返回生成块数 */
+  divideCabinet: (cabinetId: string, dir: 'h' | 'v', coord: number, span?: [number, number]) => number
   /** 复制一块板件（放到旁边并选中） */
   duplicatePanel: (cabinetId: string, id: string) => void
   /** 一次操作里按柜体局部坐标切割多个柜体（2D 各视图用），返回被切开的板件数量 */
@@ -380,6 +397,7 @@ export const useStore = create<StudioState>((set, get) => ({
   selectScope: 'part',
   addKind: 'shelf',
   fitResult: null,
+  penPlace: null,
 
   init: async () => {
     const meta = await listProjects()
@@ -551,8 +569,12 @@ export const useStore = create<StudioState>((set, get) => ({
       }),
     }), { recalc: false })
   },
-  selectCabinet: (id) => set({ selectedCabinetId: id, selection: null }),
-  selectPart: (selection) => set({ selection }),
+  selectCabinet: (id) => set({ selectedCabinetId: id, selection: null, penPlace: null }),
+  selectPart: (selection) => set((s) => ({
+    selection,
+    // 选中别的部件时结束笔触放置；仍选中同一个被放置组件时保留（便于连续点按换位置）
+    penPlace: selection && s.penPlace && selection.id === s.penPlace.id && selection.kind === (s.penPlace.kind === 'pegboard' ? 'panel' : s.penPlace.kind) ? s.penPlace : null,
+  })),
   openDeleteDialog: () => {
     if (!get().project?.cabinets.length) {
       get().showToast('当前工程还没有柜体')
@@ -802,6 +824,125 @@ export const useStore = create<StudioState>((set, get) => ({
     setTimeout(() => get().showToast(null), 2400)
     return panel
   },
+  divideCabinet: (cabinetId, dir, coord, span) => {
+    const st = get()
+    const project = st.project
+    const cab = project?.cabinets.find((c) => c.id === cabinetId)
+    if (!project || !cab) return 0
+    if (cab.freeform) {
+      st.showToast('自由拼装区没有整柜分隔：请用「加板」自由放层板 / 隔板')
+      setTimeout(() => get().showToast(null), 2600)
+      return 0
+    }
+    if (cab.sketch) {
+      st.showToast('画柜成品请在「自由画柜」里继续划线分隔')
+      setTimeout(() => get().showToast(null), 2600)
+      return 0
+    }
+    if (cab.drawn) {
+      st.showToast('手绘结构请回到手绘工坊修改')
+      setTimeout(() => get().showToast(null), 2600)
+      return 0
+    }
+    const boards = createCompartmentBoards(cab, dir, coord, uid, { snap: project.settings.snap, span })
+    if (!boards.length) {
+      st.showToast('这条线没有穿过可分块的格子（离柜边 / 已有板件太近），换个位置画')
+      setTimeout(() => get().showToast(null), 3000)
+      return 0
+    }
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => (c.id === cabinetId ? { ...c, panels: [...c.panels, ...boards] } : c)),
+    }), { recalc: false })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: boards[0].id }, penPlace: null })
+    get().showToast(`已画线分隔：生成 ${boards.length} 块${dir === 'h' ? '层板' : '竖隔板'}，柜子已分为独立分块；按 Ctrl+Z 可撤销`)
+    setTimeout(() => get().showToast(null), 3000)
+    return boards.length
+  },
+  placePenAt: (cabinetId, x, y) => {
+    const st = get()
+    const pp = st.penPlace
+    const project = st.project
+    if (!pp || !project) return false
+    const cab = project.cabinets.find((c) => c.id === cabinetId)
+    if (!cab || cab.freeform) {
+      st.showToast('请点击普通柜体 / 画柜成品内部的位置（自由拼装区没有分块，可先用「加板」拼装）')
+      setTimeout(() => get().showToast(null), 2800)
+      return false
+    }
+    const block = blockAtPoint(cabinetBlocks(cab), x, y)
+    if (!block) {
+      st.showToast('点击位置离柜体太远，请点在柜体内要放置的分块上')
+      setTimeout(() => get().showToast(null), 2600)
+      return false
+    }
+    const cover = coveringParts(cab, block)
+    const isGen = (id: string) => id.startsWith(`${cabinetId}-`)
+    if (pp.kind === 'door') {
+      const old = cab.doors.find((d) => d.id === pp.id)
+      const opts: AddDoorOptions = { openDir: pp.openDir ?? old?.openDir ?? 'left', glass: pp.glass ?? old?.glass }
+      const nextDoor = makeAddedDoor(cab, block, opts, pp.id, pp.nameIndex ?? cab.doors.length + 1)
+      if (old) { nextDoor.name = old.name; nextDoor.isOpen = old.isOpen }
+      const rmDoors = new Set(cover.doorIds.filter((id) => id !== pp.id))
+      const rmDrawers = new Set(cover.drawerIds.filter((id) => id !== pp.id))
+      const rmPanels = new Set(cab.panels.filter((p) => p.groupId && rmDrawers.has(p.groupId)).map((p) => p.id))
+      mutate(get, set, (p) => ({
+        ...p,
+        cabinets: p.cabinets.map((c) => {
+          if (c.id !== cabinetId) return c
+          return {
+            ...c,
+            doors: [...c.doors.filter((d) => d.id !== pp.id && !rmDoors.has(d.id)), nextDoor],
+            drawers: c.drawers.filter((d) => !rmDrawers.has(d.id)),
+            panels: c.panels.filter((p2) => !rmPanels.has(p2.id)),
+            removedIds: Array.from(new Set([...(c.removedIds ?? []), ...[...rmDoors, ...rmDrawers].filter(isGen)])),
+          }
+        }),
+      }), { recalc: false })
+      set({ selectedCabinetId: cabinetId, selection: { kind: 'door', id: pp.id }, penPlace: { ...pp, cabinetId } })
+      st.showToast(`笔触放置：${nextDoor.name} 已按分块 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${Math.round(nextDoor.size[0])}×${Math.round(nextDoor.size[1])}mm（继续点可换位置，Esc 结束）`)
+      setTimeout(() => get().showToast(null), 3000)
+      return true
+    }
+    if (pp.kind === 'drawer') {
+      const old = cab.drawers.find((d) => d.id === pp.id)
+      const gen = makeAddedDrawer(cab, block, pp.id, pp.nameIndex ?? cab.drawers.length + 1)
+      if (old) { gen.drawer.name = old.name; gen.drawer.extension = old.extension }
+      const rmDoors = new Set(cover.doorIds)
+      const rmDrawers = new Set(cover.drawerIds.filter((id) => id !== pp.id))
+      const rmPanels = new Set(cab.panels.filter((p) => p.groupId === pp.id || (p.groupId && rmDrawers.has(p.groupId))).map((p) => p.id))
+      mutate(get, set, (p) => ({
+        ...p,
+        cabinets: p.cabinets.map((c) => {
+          if (c.id !== cabinetId) return c
+          return {
+            ...c,
+            doors: c.doors.filter((d) => !rmDoors.has(d.id)),
+            drawers: [...c.drawers.filter((d) => d.id !== pp.id && !rmDrawers.has(d.id)), gen.drawer],
+            panels: [...c.panels.filter((p2) => !rmPanels.has(p2.id)), ...gen.panels],
+            removedIds: Array.from(new Set([...(c.removedIds ?? []), ...[...rmDoors, ...rmDrawers].filter(isGen)])),
+          }
+        }),
+      }), { recalc: false })
+      set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id: pp.id }, penPlace: { ...pp, cabinetId } })
+      st.showToast(`笔触放置：${gen.drawer.name} 已按分块 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${Math.round(gen.drawer.size[0])}×${Math.round(gen.drawer.size[1])}mm（继续点可换位置，Esc 结束）`)
+      setTimeout(() => get().showToast(null), 3000)
+      return true
+    }
+    const oldPanel = cab.panels.find((p) => p.id === pp.id)
+    const panel = makePegboard(cab, block, pp.id, oldPanel?.name ?? '洞洞板')
+    mutate(get, set, (p) => ({
+      ...p,
+      cabinets: p.cabinets.map((c) => (c.id === cabinetId
+        ? { ...c, panels: [...c.panels.filter((p2) => p2.id !== pp.id), panel] }
+        : c)),
+    }), { recalc: false })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: pp.id }, penPlace: { ...pp, cabinetId } })
+    st.showToast(`笔触放置：${panel.name} 已按分块 ${Math.round(block.w)}×${Math.round(block.h)}mm 适配为 ${Math.round(panel.size[0])}×${Math.round(panel.size[1])}mm（继续点可换位置，Esc 结束）`)
+    setTimeout(() => get().showToast(null), 3000)
+    return true
+  },
+  cancelPenPlace: () => set({ penPlace: null }),
   duplicatePanel: (cabinetId, id) => {
     const s = get()
     const cab = s.project?.cabinets.find((c) => c.id === cabinetId)
@@ -871,7 +1012,12 @@ export const useStore = create<StudioState>((set, get) => ({
           if (c.id !== cabinetId) return c
           if (kind === 'panel') return { ...c, panels: c.panels.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
           if (kind === 'door') return { ...c, doors: c.doors.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
-          if (kind === 'drawer') return { ...c, drawers: c.drawers.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
+          if (kind === 'drawer') {
+            const oldD = c.drawers.find((p) => p.id === id)
+            if (!oldD) return c
+            const nextD = { ...oldD, ...patch, customized: true }
+            return { ...c, drawers: c.drawers.map((p) => (p.id === id ? nextD : p)), panels: syncDrawerPanels(c, nextD) }
+          }
           return { ...c, hardware: c.hardware.map((p) => (p.id === id ? { ...p, ...patch, customized: true } : p)) }
         }),
       },
@@ -888,8 +1034,8 @@ export const useStore = create<StudioState>((set, get) => ({
       },
     }
   }),
-  setView: (view) => set({ view }),
-  setTool: (tool) => set({ tool }),
+  setView: (view) => set((s) => ({ view, penPlace: s.view === view ? s.penPlace : null })),
+  setTool: (tool) => set((s) => ({ tool, penPlace: s.tool === tool ? s.penPlace : null })),
   toggleDoors: () => set({ showDoors: !get().showDoors }),
   toggleWireframe: () => set({ wireframe: !get().wireframe }),
   toggleMeasuring: () => set({ measuring: !get().measuring }),
@@ -990,7 +1136,7 @@ export const useStore = create<StudioState>((set, get) => ({
         removedIds: Array.from(new Set([...(c.removedIds ?? []), ...addedRemoved])),
       } : c)),
     }), { recalc: false })
-    set({ selectedCabinetId: cabinetId, selection: { kind: 'door', id: door.id } })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'door', id: door.id }, penPlace: { kind: 'door', cabinetId, id: door.id, openDir: opts.openDir, glass: opts.glass, nameIndex: cab.doors.length + 1 } })
     st.showToast(`已添加「${door.name}」：按分块 ${Math.round(target.w)}×${Math.round(target.h)}mm 自动适配为 ${Math.round(door.size[0])}×${Math.round(door.size[1])}mm`)
     setTimeout(() => get().showToast(null), 3400)
   },
@@ -1031,7 +1177,7 @@ export const useStore = create<StudioState>((set, get) => ({
         removedIds: Array.from(new Set([...(c.removedIds ?? []), ...addedRemoved])),
       } : c)),
     }), { recalc: false })
-    set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id: drawer.id } })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'drawer', id: drawer.id }, penPlace: { kind: 'drawer', cabinetId, id: drawer.id, nameIndex: cab.drawers.length + 1 } })
     st.showToast(`已添加「${drawer.name}」：按分块 ${Math.round(target.w)}×${Math.round(target.h)}mm 自动适配为 ${Math.round(drawer.size[0])}×${Math.round(drawer.size[1])}mm（含抽屉面板 / 侧板 / 底板）`)
     setTimeout(() => get().showToast(null), 3400)
   },
@@ -1057,7 +1203,7 @@ export const useStore = create<StudioState>((set, get) => ({
       ...p,
       cabinets: p.cabinets.map((c) => (c.id === cabinetId ? { ...c, panels: [...c.panels, panel] } : c)),
     }), { recalc: false })
-    set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: panel.id } })
+    set({ selectedCabinetId: cabinetId, selection: { kind: 'panel', id: panel.id }, penPlace: { kind: 'pegboard', cabinetId, id: panel.id } })
     st.showToast(`已添加「${panel.name}」：按分块 ${Math.round(target.w)}×${Math.round(target.h)}mm 自动适配为 ${Math.round(panel.size[0])}×${Math.round(panel.size[1])}mm（${panel.holes?.length ?? 0} 个阵列圆孔）`)
     setTimeout(() => get().showToast(null), 3400)
   },
@@ -1653,14 +1799,14 @@ export const useStore = create<StudioState>((set, get) => ({
     const { history, project, future } = get()
     if (!project || history.length === 0) return
     const previous = history[history.length - 1]
-    set({ project: previous, history: history.slice(0, -1), future: [structuredClone(project), ...future].slice(0, 50) })
+    set({ project: previous, history: history.slice(0, -1), future: [structuredClone(project), ...future].slice(0, 50), penPlace: null })
     scheduleAutosave(get, set)
   },
   redo: () => {
     const { history, project, future } = get()
     if (!project || future.length === 0) return
     const next = future[0]
-    set({ project: next, history: [...history, structuredClone(project)].slice(-50), future: future.slice(1) })
+    set({ project: next, history: [...history, structuredClone(project)].slice(-50), future: future.slice(1), penPlace: null })
     scheduleAutosave(get, set)
   },
   showToast: (message) => {

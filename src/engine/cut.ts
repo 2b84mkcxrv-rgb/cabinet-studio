@@ -20,6 +20,8 @@ export interface CutSpec {
 export interface CutOptions {
   /** 只切割指定板件（选中部件时）；不传则切割与切割线相交的全部板件 */
   onlyPanelId?: string
+  /** 只切割指定种类的板件（例如左侧视图只切左侧板 leftSide、右侧视图只切 rightSide） */
+  kindFilter?: Panel['kind'][]
   /** 切割后每一块的最小尺寸（mm） */
   minPiece?: number
   /** 新板件 id 生成器 */
@@ -84,7 +86,8 @@ export function cutCabinetPanels(cabinet: Cabinet, spec: CutSpec, options: CutOp
 
   for (const panel of cabinet.panels) {
     const isTarget = options.onlyPanelId ? panel.id === options.onlyPanelId : true
-    if (!isTarget || panel.locked || panel.groupId || panel.shapePoints?.length || !CUTTABLE_KINDS.has(panel.kind) || !isAxisAligned(panel)) {
+    const kindOk = !options.kindFilter || options.kindFilter.includes(panel.kind)
+    if (!isTarget || !kindOk || panel.locked || panel.groupId || panel.shapePoints?.length || !CUTTABLE_KINDS.has(panel.kind) || !isAxisAligned(panel)) {
       nextPanels.push(panel)
       continue
     }
@@ -142,6 +145,8 @@ export interface CutJob {
   cabinetId: string
   /** 该柜体局部坐标下的切割线 */
   spec: CutSpec
+  /** 仅切该种类的板件（左侧视图切左侧板 / 右侧视图切右侧板） */
+  onlyKind?: Panel['kind']
 }
 
 export interface ApplyCutResult {
@@ -158,13 +163,14 @@ export interface ApplyCutResult {
  */
 export function applyCutJobs(cabinets: Cabinet[], jobs: CutJob[], options: CutOptions = {}): ApplyCutResult {
   if (!jobs.length) return { cabinets, pieces: 0, changed: [] }
-  const byId = new Map(jobs.map((j) => [j.cabinetId, j.spec]))
+  const byId = new Map(jobs.map((j) => [j.cabinetId, j]))
   const changed: string[] = []
   let pieces = 0
   const next = cabinets.map((cab) => {
-    const spec = byId.get(cab.id)
-    if (!spec) return cab
-    const res = cutCabinetPanels(cab, spec, options)
+    const job = byId.get(cab.id)
+    if (!job) return cab
+    const opts: CutOptions = job.onlyKind ? { ...options, kindFilter: [...(options.kindFilter ?? []), job.onlyKind] } : options
+    const res = cutCabinetPanels(cab, job.spec, opts)
     if (res.pieces === 0) return cab
     pieces += res.pieces
     changed.push(cab.id)
@@ -176,12 +182,13 @@ export function applyCutJobs(cabinets: Cabinet[], jobs: CutJob[], options: CutOp
 /** 只统计会切中多少块板件（用于拖动时的切割预览，不实际修改数据） */
 export function countCutPieces(cabinets: Cabinet[], jobs: CutJob[], onlyPanelId?: string): number {
   if (!jobs.length) return 0
-  const byId = new Map(jobs.map((j) => [j.cabinetId, j.spec]))
+  const byId = new Map(jobs.map((j) => [j.cabinetId, j]))
   let pieces = 0
   for (const cab of cabinets) {
-    const spec = byId.get(cab.id)
-    if (!spec) continue
-    pieces += cutCabinetPanels(cab, spec, { onlyPanelId, makeId: () => '' }).pieces
+    const job = byId.get(cab.id)
+    if (!job) continue
+    const opts: CutOptions = { onlyPanelId, makeId: () => '', ...(job.onlyKind ? { kindFilter: [job.onlyKind] } : {}) }
+    pieces += cutCabinetPanels(cab, job.spec, opts).pieces
   }
   return pieces
 }

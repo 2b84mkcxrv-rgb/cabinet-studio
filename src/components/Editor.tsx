@@ -20,7 +20,8 @@ import { CabinetQuickEditor } from './CabinetQuickEditor'
 const VIEWS: Array<{ id: ViewMode; name: string; icon: React.ComponentType<{ size?: number }> }> = [
   { id: '3d', name: '3D 视图', icon: Box },
   { id: 'front', name: '正视图', icon: Eye },
-  { id: 'side', name: '侧视图', icon: Eye },
+  { id: 'side', name: '左侧视图', icon: Eye },
+  { id: 'side-right', name: '右侧视图', icon: Eye },
   { id: 'top', name: '俯视图', icon: Grid2X2 },
   { id: 'structure', name: '结构图', icon: Layers },
   { id: 'outline', name: '轮廓图', icon: Ruler },

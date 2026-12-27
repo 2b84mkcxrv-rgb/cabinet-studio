@@ -34,12 +34,19 @@ export interface SketchCellRect extends SketchRect { key: string }
 export interface SketchCell extends SketchCellRect {
   /** 稳定几何 key（用于记录用户功能指定 & DOM 测试） */
   index: number
-  /** 当前生效功能（用户指定优先，否则自动识别结果） */
+  /** 当前生效功能（用户指定优先，否则自动识别结果；自定义标识时回退自动识别） */
   module: SketchModule
   /** 自动识别结果 */
   auto: SketchModule
   /** 是否为用户手动指定 */
   manual: boolean
+  /** 用户自定义的分区标识文字（没有内置功能对应时；显示用，生成柜体行为回退自动识别） */
+  custom?: string
+}
+
+/** 分区的显示名称：自定义标识优先，其次内置功能名称 */
+export function sketchCellLabel(cell: Pick<SketchCell, 'module' | 'custom'>): string {
+  return cell.custom ?? SKETCH_MODULE_LABELS[cell.module]
 }
 
 export interface StrokePoint { x0: number; y0: number; x1: number; y1: number }
@@ -320,7 +327,9 @@ export function sketchView(layout: Pick<SketchLayout, 'width' | 'height' | 'line
     const auto = autoModuleOf(c, outer, rects)
     const ov = layout.overrides?.[c.key]
     const manual = !!ov && ov !== 'auto'
-    return { ...c, index, auto, module: manual ? ov : auto, manual }
+    const builtin = manual && Object.prototype.hasOwnProperty.call(SKETCH_MODULE_LABELS, ov as string)
+    const custom = manual && !builtin ? (ov as string) : undefined
+    return { ...c, index, auto, module: builtin ? (ov as SketchModule) : auto, manual, ...(custom ? { custom } : {}) }
   })
 }
 
@@ -333,12 +342,90 @@ export function pruneCellOpts(opts: SketchLayout['cellOpts'], width: number, hei
   return out
 }
 
-export function pruneOverrides(overrides: Record<string, SketchModule> | undefined, width: number, height: number, lines: SketchLine[]): Record<string, SketchModule> {
+export function pruneOverrides(overrides: Record<string, string> | undefined, width: number, height: number, lines: SketchLine[]): Record<string, string> {
   if (!overrides) return {}
   const keys = new Set(sketchCells(width, height, lines).map((c) => c.key))
-  const out: Record<string, SketchModule> = {}
-  for (const [k, v] of Object.entries(overrides)) if (keys.has(k) && v !== 'auto') out[k] = v
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(overrides)) if (keys.has(k) && v && v !== 'auto') out[k] = v
   return out
+}
+
+/**
+ * 续画合并：新画的线与已有同向同位置（误差 ≤24mm）且端点相接/重叠（间隙 ≤touchGap）的线自动合并成一条线，
+ * 沿用已有线的 id 并延长 a/b。这样在已有白线末端接着画，会自动识别成同一条线。
+ */
+export function mergeLineInto(lines: SketchLine[], line: SketchLine, width: number, height: number, touchGap = 150): { lines: SketchLine[]; merged: boolean; line: SketchLine } {
+  const limit = line.dir === 'h' ? width : height
+  const hits = lines.filter((l) => l.dir === line.dir
+    && Math.abs(l.pos - line.pos) <= 24
+    && Math.max(line.a, l.a) - Math.min(line.b, l.b) <= touchGap)
+  if (!hits.length) return { lines, merged: false, line }
+  const a = Math.max(0, Math.min(line.a, ...hits.map((l) => l.a)))
+  const b = Math.min(limit, Math.max(line.b, ...hits.map((l) => l.b)))
+  const free = !!line.free || hits.some((l) => l.free)
+  const cur: SketchLine = { id: hits[0].id, dir: line.dir, pos: hits[0].pos, a, b, ...(free ? { free: true } : {}) }
+  const hitIds = new Set(hits.map((l) => l.id))
+  return { lines: [...lines.filter((l) => !hitIds.has(l.id)), cur], merged: true, line: cur }
+}
+
+/**
+ * 续画：落笔点在已有分隔线末端附近并朝外侧继续拖出时，沿原线延长（自动并成一条线）。
+ * 整格贯穿模式延长到相邻格子的边界；按笔触长度模式延长到笔触终点（网格吸附，夹在相邻格内）。
+ * 返回 null 表示不属于续画，交给 tryStroke 走普通划线。
+ */
+export function tryContinueLine(
+  width: number,
+  height: number,
+  lines: SketchLine[],
+  stroke: StrokePoint,
+  opts: { step?: number; freeLength?: boolean } = {},
+): StrokeResult | null {
+  const dx = stroke.x1 - stroke.x0
+  const dy = stroke.y1 - stroke.y0
+  if (Math.hypot(dx, dy) < SKETCH_MIN_STROKE) return null
+  const dir: 'h' | 'v' = Math.abs(dx) >= Math.abs(dy) ? 'h' : 'v'
+  const step = opts.step ?? 10
+  const pos0 = dir === 'h' ? stroke.y0 : stroke.x0
+  const s0 = dir === 'h' ? stroke.x0 : stroke.y0
+  const s1 = dir === 'h' ? stroke.x1 : stroke.y1
+  const limit = dir === 'h' ? width : height
+  const reach = Math.max(160, Math.abs(s1 - s0))
+  let best: { line: SketchLine; end: 'a' | 'b' } | null = null
+  let bestD = Infinity
+  for (const l of lines) {
+    if (l.dir !== dir || Math.abs(l.pos - pos0) > 70) continue
+    const nearA = Math.abs(s0 - l.a) <= reach && s1 < l.a - 20
+    const nearB = Math.abs(s0 - l.b) <= reach && s1 > l.b + 20
+    if (!nearA && !nearB) continue
+    const d = nearA ? Math.abs(s0 - l.a) : Math.abs(s0 - l.b)
+    if (d < bestD) { bestD = d; best = { line: l, end: nearA ? 'a' : 'b' } }
+  }
+  if (!best) return null
+  const line = best.line
+  const cells = sketchCells(width, height, lines)
+  const probe = best.end === 'b' ? line.b + 30 : line.a - 30
+  const cell = cells.find((c) => {
+    if (dir === 'h') return line.pos > c.y0 - 1 && line.pos < c.y1 + 1 && probe > c.x0 - 1 && probe < c.x1 + 1
+    return line.pos > c.x0 - 1 && line.pos < c.x1 + 1 && probe > c.y0 - 1 && probe < c.y1 + 1
+  })
+  if (!cell) return null
+  const c0 = dir === 'h' ? cell.x0 : cell.y0
+  const c1 = dir === 'h' ? cell.x1 : cell.y1
+  let reachEnd: number
+  if (opts.freeLength) {
+    reachEnd = clamp(snapCoord(s1, [c0, c1], step), c0, Math.min(c1, limit))
+  } else {
+    reachEnd = best.end === 'b' ? Math.min(c1, limit) : Math.max(c0, 0)
+  }
+  const a = best.end === 'a' ? Math.min(line.a, reachEnd) : line.a
+  const b = best.end === 'b' ? Math.max(line.b, reachEnd) : line.b
+  const extLen = best.end === 'a' ? line.a - a : b - line.b
+  if (extLen < 30 || b - a < 60) return null
+  const next: SketchLine = { ...line, a, b, ...(line.free || opts.freeLength ? { free: true } : {}) }
+  const parts: [number, number] = dir === 'h'
+    ? [height - line.pos, line.pos]
+    : [line.pos, width - line.pos]
+  return { ok: true, line: next, target: cell, parts }
 }
 
 /* ---------------------------- 布局工厂 ---------------------------- */
@@ -391,7 +478,7 @@ export function scaleSketchLayout(layout: SketchLayout, width: number, height: n
     const ny = ((c.y0 + c.y1) / 2) / oh * H
     return newCells.find((n) => nx >= n.x0 - 0.5 && nx <= n.x1 + 0.5 && ny >= n.y0 - 0.5 && ny <= n.y1 + 0.5)
   }
-  const overrides: Record<string, SketchModule> = {}
+  const overrides: Record<string, string> = {}
   for (const oc of oldCells) {
     const ov = layout.overrides?.[oc.key]
     if (!ov || ov === 'auto') continue

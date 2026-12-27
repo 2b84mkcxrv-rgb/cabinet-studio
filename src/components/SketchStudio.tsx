@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  PenLine, Eraser, Hand, Undo2, Redo2, Sparkles, Trash2, Maximize, Tags, Check, X, Plus, Minus, PenTool, Ruler,
+  PenLine, Eraser, Hand, MousePointer2, Undo2, Redo2, Sparkles, Trash2, Maximize, Tags, Check, X, Plus, Minus, PenTool, Ruler,
 } from 'lucide-react'
 import type { SketchCellOpts, SketchLayout, SketchLine, SketchModule, Vec3 } from '../types'
 import {
   SKETCH_MODULE_LABELS, SKETCH_MODULE_OPTIONS, buildSketchCabinet, cloneSketchLayout, createSketchLayout, exampleSketchLayout,
-  findCellAt, lineAt, pruneCellOpts, pruneLines, pruneOverrides, removeLine, sketchView, tryStroke,
+  findCellAt, lineAt, mergeLineInto, pruneCellOpts, pruneLines, pruneOverrides, removeLine, sketchCellLabel, sketchView, tryContinueLine, tryStroke,
   SKETCH_MIN_CELL,
 } from '../engine/sketch'
 import type { StrokeResult } from '../engine/sketch'
@@ -16,7 +16,7 @@ import {
 } from './SketchViews'
 
 type Stage = 'sketch' | 'render'
-type Tool = 'pen' | 'erase' | 'pan'
+type Tool = 'pen' | 'select' | 'erase' | 'pan'
 interface View { x: number; y: number; w: number; h: number }
 
 interface DrawDrag { mode: 'draw'; id: number; sx: number; sy: number; x0: number; y0: number; x1: number; y1: number; moved: boolean }
@@ -73,6 +73,12 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
 
   const cells = useMemo(() => sketchView(doc), [doc])
   const selectedCell = selectedKey ? cells.find((c) => c.key === selectedKey) ?? null : null
+  const [customText, setCustomText] = useState('')
+  useEffect(() => {
+    const ov = selectedKey ? doc.overrides?.[selectedKey] : undefined
+    const builtin = !!ov && Object.prototype.hasOwnProperty.call(SKETCH_MODULE_LABELS, ov)
+    setCustomText(ov && ov !== 'auto' && !builtin ? ov : '')
+  }, [selectedKey, doc.overrides])
 
   const flash = useCallback((text: string) => {
     setMsg(text)
@@ -155,6 +161,14 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
 
   /* ----------------------- 绘制交互 ----------------------- */
 
+  /** 划线判定：优先尝试「接着已有线末端续画」自动并成一条，否则走普通划线 */
+  const strokeResult = (stroke: { x0: number; y0: number; x1: number; y1: number }) => {
+    const opts = { step: snapStep, freeLength: spanMode === 'stroke' }
+    const cont = tryContinueLine(W, H, doc.lines, stroke, opts)
+    if (cont?.ok && cont.line) return cont
+    return tryStroke(W, H, doc.lines, stroke, opts)
+  }
+
   const onPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if (e.button === 2) return
     const svg = svgRef.current
@@ -182,8 +196,8 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       flash('已擦除这条分隔线，相邻分区自动合并（可撤销）')
       return
     }
-    if (tool === 'pen') {
-      // 笔尖落在已有白色分隔线上：抓住这条线拖动，即可用手写笔直接调节相邻分区的大小
+    if (tool === 'select') {
+      // 选择工具：按住已有白色分隔线拖动可调节相邻分区大小；点空白选格；空白处拖动平移画布
       const hit = lineAt(W, H, doc.lines, wx, wy, 30)
       if (hit) {
         dragRef.current = { mode: 'line', id: e.pointerId, sx: e.clientX, sy: e.clientY, lineId: hit.id, startUser: userPoint(e.clientX, e.clientY), startDoc: cloneSketchLayout(doc), moved: false }
@@ -191,7 +205,10 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
         svg.setPointerCapture?.(e.pointerId)
         return
       }
+      startPan()
+      return
     }
+    // 画线工具只管画线：不再误选 / 误拖已有线；想拖动分隔线请切到「选择」工具
     dragRef.current = { mode: 'draw', id: e.pointerId, sx: e.clientX, sy: e.clientY, x0: wx, y0: wy, x1: wx, y1: wy, moved: false }
     setPreview(null)
     svg.setPointerCapture?.(e.pointerId)
@@ -234,7 +251,7 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
     d.y1 = wy
     if (!d.moved && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) > 6) d.moved = true
     if (!d.moved) return
-    const res = tryStroke(W, H, doc.lines, { x0: d.x0, y0: d.y0, x1: wx, y1: wy }, { step: snapStep, freeLength: spanMode === 'stroke' })
+    const res = strokeResult({ x0: d.x0, y0: d.y0, x1: wx, y1: wy })
     setPreview(res)
   }
 
@@ -254,8 +271,8 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       return
     }
     if (d.mode === 'pan') {
-      // 效果图舞台里没有拖动 → 当作点击选格
-      if (!d.moved && stage === 'render') {
+      // 效果图舞台 / 选择工具里没有拖动 → 当作点击选格
+      if (!d.moved && (stage === 'render' || tool === 'select')) {
         const [wx, wy] = worldPoint(e.clientX, e.clientY)
         const cell = findCellAt(cells, wx, wy)
         setSelectedKey(cell ? cell.key : null)
@@ -270,14 +287,22 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       setPreview(null)
       return
     }
-    const res = tryStroke(W, H, doc.lines, { x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 }, { step: snapStep, freeLength: spanMode === 'stroke' })
+    const res = strokeResult({ x0: d.x0, y0: d.y0, x1: d.x1, y1: d.y1 })
     setPreview(null)
     if (res.ok && res.line) {
-      const nextLines = [...doc.lines, res.line]
+      // 同方向、同位置的线自动并成一条（按着已有线末端续画 / 跨格对齐自动延长）
+      const merged = mergeLineInto(doc.lines, res.line, W, H)
+      const nextLines = merged.merged ? merged.lines : [...doc.lines, res.line]
       const nextOverrides = pruneOverrides(doc.overrides, W, H, nextLines)
       const nextOpts = pruneCellOpts(doc.cellOpts, W, H, nextLines)
+      const beforeCount = doc.lines.length
       push({ ...doc, lines: nextLines, overrides: nextOverrides, cellOpts: nextOpts })
       setSelectedKey(null)
+      if (merged.merged) {
+        flash(merged.line.b - merged.line.a > 0 && beforeCount >= 0
+          ? `已接在原有分隔线上自动合并成一条（长 ${Math.round(merged.line.b - merged.line.a)} mm，可撤销）`
+          : '已接在原有分隔线上（可撤销）')
+      }
       return
     }
     flash(res.reason ?? '这一笔没能切开格子，换个位置再试试')
@@ -291,6 +316,17 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
     if (m === 'auto') delete nextOverrides[selectedCell.key]
     else nextOverrides[selectedCell.key] = m
     push({ ...doc, overrides: nextOverrides })
+  }
+
+  /** 自定义分区标识：内置没有的功能可写成任意文字（如「酒格」「洗衣篮」）；留空恢复自动识别 */
+  const setCustomModule = (raw: string) => {
+    if (!selectedCell) return
+    const text = raw.trim().slice(0, 12)
+    const nextOverrides = { ...(doc.overrides ?? {}) }
+    if (!text || text === 'auto') delete nextOverrides[selectedCell.key]
+    else nextOverrides[selectedCell.key] = text
+    push({ ...doc, overrides: nextOverrides })
+    flash(text ? `已把该分区标识改为「${text}」` : '已恢复自动识别')
   }
 
   const setCellOpt = (patch: Partial<SketchCellOpts>) => {
@@ -380,6 +416,7 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
       }
       if (!e.ctrlKey && !e.metaKey) {
         if (e.key === 'b' || e.key === 'p') pickTool('pen')
+        if (e.key === 'v') pickTool('select')
         if (e.key === 'e') pickTool('erase')
       }
     }
@@ -391,13 +428,15 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
 
   const hintText = stage === 'render'
     ? '效果图预览：点击任意分区可更换功能（门板 / 抽屉 / 挂衣区 / 展示格…）；切回「线稿」继续画线'
-    : tool === 'erase'
-      ? '擦除：点一下白色分隔线即可删除，相邻分区自动合并'
-      : tool === 'pan'
-        ? '平移：按住画布拖动；滚轮可缩放；点「适应画布」回到全景'
-        : spanMode === 'stroke'
-          ? '笔触长度模式：按住拖多长就生成多长（自动吸附到边缘/网格），实时显示线长与上下/左右距离；笔尖按在已有的白线上拖动可直接调节分区大小'
-          : '在格子里按住拖一小段（横或竖），松手自动撑满整个格子并对齐隔壁，实时显示线长与上下/左右距离；按在白线上拖动可调节大小；单击格子可指定功能'
+    : tool === 'select'
+      ? '选择：点格子选中后改功能或写自定义标识；按住白色分隔线拖动可调节分区大小；空白处拖动平移画布'
+      : tool === 'erase'
+        ? '擦除：点一下白色分隔线即可删除，相邻分区自动合并'
+        : tool === 'pan'
+          ? '平移：按住画布拖动；滚轮可缩放；点「适应画布」回到全景'
+          : spanMode === 'stroke'
+            ? '画线（按笔触长度）：按住拖多长生成多长，自动吸附网格；画线不会误选已有线，想拖动分隔线请切到「选择」；按着已有线末端继续画会自动接成一条线'
+            : '画线：在格子里按住拖一小段（横或竖），松手自动撑满格子；画线不会误选已有线，想拖动分隔线请切到「选择」；按着已有线末端继续画会自动接成一条线'
 
   const stageName = editingExisting ? `正在编辑草图 · ${W}×${H}×${D}` : `新画柜 · ${W}×${H}×${D}`
 
@@ -410,7 +449,10 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
             <div className="sk-brand-text"><strong>自由画柜</strong><em>{stageName}</em></div>
           </div>
           <div className="sk-tools">
-            <button type="button" className={`sk-tool ${tool === 'pen' && stage === 'sketch' ? 'active' : ''}`} data-sketch-tool="pen" onClick={() => pickTool('pen')} title="画笔：在格子里划横线/竖线，自动贯穿分区">
+            <button type="button" className={`sk-tool ${tool === 'select' && stage === 'sketch' ? 'active' : ''}`} data-sketch-tool="select" onClick={() => pickTool('select')} title="选择：点格子改功能 / 自定义标识；按住白色分隔线拖动调节分区大小">
+              <MousePointer2 size={16} /><span>选择</span>
+            </button>
+            <button type="button" className={`sk-tool ${tool === 'pen' && stage === 'sketch' ? 'active' : ''}`} data-sketch-tool="pen" onClick={() => pickTool('pen')} title="画笔：在格子里划横线/竖线自动贯穿分区；按着已有线末端续画自动接成一条线">
               <PenLine size={16} /><span>画线</span>
             </button>
             <button type="button" className={`sk-tool ${tool === 'erase' && stage === 'sketch' ? 'active' : ''}`} data-sketch-tool="erase" onClick={() => pickTool('erase')} title="擦除：点分隔线删除">
@@ -576,13 +618,14 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
                 <div className="sk-palette-head">
                   <div>
                     <strong>{Math.round(selectedCell.w)} × {Math.round(selectedCell.h)} mm</strong>
-                    <span>自动识别：{SKETCH_MODULE_LABELS[selectedCell.auto]}{selectedCell.manual ? ` · 手动指定：${SKETCH_MODULE_LABELS[selectedCell.module]}` : ''}</span>
+                    <span>自动识别：{SKETCH_MODULE_LABELS[selectedCell.auto]}{selectedCell.manual ? ` · 手动指定：${sketchCellLabel(selectedCell)}` : ''}</span>
                   </div>
                   <button type="button" className="sk-x" data-palette-close onClick={() => setSelectedKey(null)} aria-label="收起功能面板"><X size={15} /></button>
                 </div>
                 <div className="sk-palette-opts">
                   {SKETCH_MODULE_OPTIONS.map((m) => {
-                    const active = (selectedCell.manual ? selectedCell.module : 'auto') === m
+                    const activeKey = selectedCell.manual ? (selectedCell.custom ? '__custom__' : selectedCell.module) : 'auto'
+                    const active = activeKey === m
                     return (
                       <button key={m} type="button" data-set-module={m} className={active ? 'active' : ''} onClick={() => setModule(m)} title={m === 'auto' ? `恢复自动识别（当前识别为：${SKETCH_MODULE_LABELS[selectedCell.auto]}）` : `把该分区改为：${SKETCH_MODULE_LABELS[m]}`}>
                         {SKETCH_MODULE_LABELS[m]}{m === 'auto' ? `（${SKETCH_MODULE_LABELS[selectedCell.auto]}）` : ''}
@@ -590,7 +633,16 @@ export function SketchStudio({ onClose }: { onClose: () => void }) {
                     )
                   })}
                 </div>
-                {(selectedCell.module === 'door' || selectedCell.module === 'doubleDoor') && (() => {
+                <div className="sk-palette-sub">自定义标识（内置没有的功能可以自己写，如「酒格」「洗衣篮」）</div>
+                <div className="sk-custom-label" data-custom-label>
+                  <input data-set-module-custom value={customText} maxLength={12} placeholder={selectedCell.custom ? selectedCell.custom : '输入自定义标识'} onChange={(e) => setCustomText(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); setCustomModule(customText) } }} />
+                  <button type="button" data-apply-custom-label onClick={() => setCustomModule(customText)}>设为标识</button>
+                  {selectedCell.manual && (
+                    <button type="button" data-clear-custom-label onClick={() => setModule('auto')}>恢复自动</button>
+                  )}
+                </div>
+                {!selectedCell.custom && (selectedCell.module === 'door' || selectedCell.module === 'doubleDoor') && (() => {
                   const opt = doc.cellOpts?.[selectedCell.key] ?? {}
                   const dirs: Array<{ v: NonNullable<SketchCellOpts['openDir']> | 'auto'; label: string }> = [
                     { v: 'auto', label: '默认开向' }, { v: 'left', label: '左翻' }, { v: 'right', label: '右翻' },

@@ -101,6 +101,9 @@ try {
   log(`按笔触长度：预览「${pv3.text.trim()}」→ 生成局部线长 ${freeLine.len}mm（与预览一致、按柜体比例换算）OK`)
 
   // 1.2b 手写笔拖动已有分隔线：实时显示线长与上下距离（相对柜体实际 mm），松手后消失
+  // 第十轮起「画线」工具只管画线，拖动已有分隔线需切到「选择」工具
+  await page.locator('[data-sketch-tool="select"]').click()
+  await page.waitForTimeout(200)
   const lineEl = page.locator('[data-sketch-line]').first()
   const lineBox = await lineEl.boundingBox()
   assert(lineBox, '找不到已有分隔线用于拖动')

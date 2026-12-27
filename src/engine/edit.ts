@@ -1,6 +1,7 @@
 import type { AddBoardKind, Cabinet, Panel, Vec3 } from '../types'
 import { clamp } from './geometry'
 import { getRule } from './calc'
+import { cabinetBlocks } from './components'
 
 function snapValue(value: number, step?: number): number {
   if (!step || step <= 0) return value
@@ -70,6 +71,51 @@ export function createManualBoard(
     locked: false,
     customized: true,
   }
+}
+
+/**
+ * 正视图「画线分柜」：在柜子内部沿一条横线/竖线生成层板或竖隔板，把经过的每个分块真正上下/左右分开。
+ * dir='h'：在 y=coord 处加水平层板（贯穿与划线 x 区间 [span] 重叠的分块）；dir='v'：在 x=coord 处加竖隔板（贯穿与划线 y 区间重叠的分块）。
+ * 只支持普通规则柜体（自由拼装区 / 画柜 / 手绘结构不在此处理）；每次生成的板件尺寸自动匹配所在分块的净空。
+ */
+export function createCompartmentBoards(
+  cabinet: Cabinet,
+  dir: 'h' | 'v',
+  coord: number,
+  idGen: () => string,
+  options: { snap?: number; span?: [number, number] } = {},
+): Panel[] {
+  if (cabinet.freeform || cabinet.sketch || cabinet.drawn) return []
+  const blocks = cabinetBlocks(cabinet)
+  if (!blocks.length) return []
+  const T = cabinet.boardThickness || 18
+  const BT = cabinet.backThickness || 9
+  const D = cabinet.depth
+  const depth = Math.max(20, D - BT)
+  const c = snapValue(coord, options.snap ?? 0)
+  const span = options.span ? [Math.min(options.span[0], options.span[1]), Math.max(options.span[0], options.span[1])] as [number, number] : undefined
+  const MIN_GAP = 40
+  const out: Panel[] = []
+  const panelBase = (name: string, kind: Panel['kind'], size: Vec3, position: Vec3): Panel => ({
+    id: idGen(), kind, name, size, position, rotation: [0, 0, 0], thickness: T,
+    materialId: cabinet.materialId, visible: true, locked: false, customized: true,
+  })
+  if (dir === 'h') {
+    let n = cabinet.panels.filter((p) => p.name.startsWith('画线层板')).length + 1
+    for (const b of blocks) {
+      if (c - b.y0 < MIN_GAP || b.y1 - c < MIN_GAP) continue
+      if (span && Math.min(b.x1, span[1]) - Math.max(b.x0, span[0]) <= 1) continue
+      out.push(panelBase(`画线层板 ${n++}`, 'fixedShelf', [Math.max(T, b.w), T, depth], [(b.x0 + b.x1) / 2, c, (BT + D) / 2]))
+    }
+    return out
+  }
+  let n = cabinet.panels.filter((p) => p.name.startsWith('画线隔板')).length + 1
+  for (const b of blocks) {
+    if (c - b.x0 < MIN_GAP || b.x1 - c < MIN_GAP) continue
+    if (span && Math.min(b.y1, span[1]) - Math.max(b.y0, span[0]) <= 1) continue
+    out.push(panelBase(`画线隔板 ${n++}`, 'divider', [T, Math.max(T, b.h), depth], [c, (b.y0 + b.y1) / 2, (BT + D) / 2]))
+  }
+  return out
 }
 
 export interface FreeBoardOptions {

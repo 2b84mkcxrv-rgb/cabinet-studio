@@ -8,7 +8,8 @@ import { useStore } from '../store/useStore'
 
 const VIEW_NAMES: Array<{ id: Exclude<ViewMode, '3d'>; name: string }> = [
   { id: 'front', name: '正视图' },
-  { id: 'side', name: '侧视图' },
+  { id: 'side', name: '左侧视图' },
+  { id: 'side-right', name: '右侧视图' },
   { id: 'top', name: '俯视图' },
   { id: 'structure', name: '结构图' },
   { id: 'outline', name: '轮廓图' },

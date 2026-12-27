@@ -1,6 +1,6 @@
 import type { SketchLayout, SketchLine } from '../types'
 import type { SketchCell } from '../engine/sketch'
-import { SKETCH_MODULE_LABELS } from '../engine/sketch'
+import { sketchCellLabel } from '../engine/sketch'
 
 /* ============================================================
  * 自由画柜 · 舞台绘制（线稿舞台 + 效果图舞台）
@@ -127,10 +127,10 @@ export function SketchLayer({ doc, cells, selectedKey, showHints }: {
       {showHints && cells.map((c) => {
         if (c.w < 120 || c.h < 84) return null
         const r = boxOf(c, H)
-        const label = SKETCH_MODULE_LABELS[c.module]
+        const label = sketchCellLabel(c)
         const chipW = Array.from(label).length * 31 + 30
         return (
-          <g key={`h-${c.key}`} data-cell-hint={c.module} transform={`translate(${r.x + 26} ${r.y + 24})`} pointerEvents="none">
+          <g key={`h-${c.key}`} data-cell-hint={label} data-cell-module-key={c.module} data-cell-custom={c.custom ? 1 : 0} transform={`translate(${r.x + 26} ${r.y + 24})`} pointerEvents="none">
             <rect width={chipW} height={46} rx={12} fill="#140f0b" opacity={0.58} />
             <text x={15} y={33} fontSize={31} fontWeight={600} fill="#ffe6bd" style={{ fontFamily: 'inherit' }}>{label}</text>
           </g>
